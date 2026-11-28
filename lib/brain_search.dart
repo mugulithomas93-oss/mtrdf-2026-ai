@@ -14,12 +14,12 @@ class BrainSearch {
   static bool _loaded = false;
   static String? pickedPath;
 
-  // Words to IGNORE - they appear everywhere
   static const stopwords = {
     'define', 'what', 'explain', 'describe', 'discuss', 'state', 'list', 'give',
     'the', 'and', 'for', 'with', 'from', 'that', 'this', 'which', 'about',
     'how', 'why', 'when', 'where', 'your', 'their', 'there', 'here',
     'question', 'topic', 'answer', 'please', 'using', 'used', 'use',
+    'definition', 'meaning', 'define',
   };
 
   static Future<void> load() async {
@@ -86,9 +86,8 @@ class BrainSearch {
     return clean;
   }
 
-  static List<BrainChunk> search(String question, {int limit = 3}) {
+  static List<BrainChunk> search(String question, {int limit = 2}) {
     if (_chunks.isEmpty) return [];
-    // 1. Get only MEANINGFUL words: field, work - not define, what, is
     final keywords = question.toLowerCase()
         .split(RegExp(r'[^a-z0-9]+'))
         .where((w) => w.length > 2 && !stopwords.contains(w))
@@ -101,27 +100,27 @@ class BrainSearch {
       int score = 0;
       int matched = 0;
       for (var w in keywords) {
-        // Count how many times word appears, max 3 per word
         int count = lower.split(w).length - 1;
         if (count > 0) {
           matched++;
           score += count > 3 ? 3 : count;
         }
       }
-      // MUST contain at least half the keywords, otherwise ignore
       if (matched < (keywords.length / 2).ceil()) continue;
-      // BIG bonus if ALL keywords present
       if (matched == keywords.length) score += 20;
-      // HUGE bonus if exact phrase "field work" appears together
       if (lower.contains(keywords.join(' '))) score += 50;
       if (lower.contains(keywords.join('-'))) score += 50;
-      // Bonus if keywords are close together (within 100 chars)
+      // BIG bonus for DEFINITION sentences: "vulcanicity is..." / "refers to"
+      for (var k in keywords) {
+        if (lower.contains(k + ' is ') || lower.contains(k + ' refers to') || lower.contains(k + ' means ')) {
+          score += 40;
+        }
+      }
       if (keywords.length >= 2) {
         int first = lower.indexOf(keywords[0]);
         int last = lower.indexOf(keywords.last);
         if (first != -1 && last != -1 && (last - first).abs() < 200) score += 15;
       }
-      // Penalize very long chunks - short focused answer is better
       if (c.text.length > 3000) score -= 5;
       if (score > 0) scored.add({'chunk': c, 'score': score});
     }
@@ -131,11 +130,41 @@ class BrainSearch {
 
   static String buildContext(String question) {
     final results = search(question);
-    if (results.isEmpty) return "No relevant content found in MTRDF books. Try different words, e.g. 'fieldwork' as one word.";
+    if (results.isEmpty) return "No relevant content found in MTRDF books. Try different words.";
     final buffer = StringBuffer();
+    final keywords = question.toLowerCase()
+        .split(RegExp(r'[^a-z0-9]+'))
+        .where((w) => w.length > 2 && !stopwords.contains(w))
+        .toList();
     for (var r in results) {
       buffer.writeln("📖 From: ${cleanSource(r.source)}");
-      buffer.writeln(r.text);
+      String text = r.text;
+      String lower = text.toLowerCase();
+      int pos = -1;
+      // Prefer definition: "vulcanicity is..."
+      for (var pat in [' is ', ' refers to', ' means ', ' is defined']) {
+        for (var k in keywords) {
+          int p = lower.indexOf(k + pat);
+          if (p != -1) { pos = p; break; }
+        }
+        if (pos != -1) break;
+      }
+      if (pos == -1) {
+        for (var k in keywords) {
+          int p = lower.indexOf(k);
+          if (p != -1) { pos = p; break; }
+        }
+      }
+      if (pos != -1 && text.length > 1000) {
+        int start = text.lastIndexOf('.', pos);
+        start = start == -1 ? 0 : start + 1;
+        if (pos - start > 300) start = pos - 200;
+        int end = pos + 800 > text.length ? text.length : pos + 800;
+        int nextStop = text.indexOf('.', end);
+        if (nextStop != -1 && nextStop - end < 300) end = nextStop + 1;
+        text = text.substring(start, end).trim();
+      }
+      buffer.writeln(text);
       buffer.writeln("\n---\n");
     }
     return buffer.toString();

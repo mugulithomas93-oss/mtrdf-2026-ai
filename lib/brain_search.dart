@@ -86,6 +86,17 @@ class BrainSearch {
     return clean;
   }
 
+  // Remove footers, emails, phones, page numbers
+  static String cleanText(String text) {
+    var t = text;
+    t = t.replaceAll(RegExp(r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}'), '');
+    t = t.replaceAll(RegExp(r'0\d{9,10}'), '');
+    t = t.replaceAll(RegExp(r'\d+\s*\|\s*Page', caseSensitive: false), '');
+    t = t.replaceAll(RegExp(r'Smik\s*2006', caseSensitive: false), '');
+    t = t.replaceAll(RegExp(r'\s{2,}'), ' ');
+    return t.trim();
+  }
+
   static List<BrainChunk> search(String question, {int limit = 2}) {
     if (_chunks.isEmpty) return [];
     final keywords = question.toLowerCase()
@@ -93,7 +104,6 @@ class BrainSearch {
         .where((w) => w.length > 2 && !stopwords.contains(w))
         .toList();
     if (keywords.isEmpty) return [];
-
     final scored = <Map<String, dynamic>>[];
     for (var c in _chunks) {
       final lower = c.text.toLowerCase();
@@ -110,16 +120,10 @@ class BrainSearch {
       if (matched == keywords.length) score += 20;
       if (lower.contains(keywords.join(' '))) score += 50;
       if (lower.contains(keywords.join('-'))) score += 50;
-      // BIG bonus for DEFINITION sentences: "vulcanicity is..." / "refers to"
       for (var k in keywords) {
         if (lower.contains(k + ' is ') || lower.contains(k + ' refers to') || lower.contains(k + ' means ')) {
           score += 40;
         }
-      }
-      if (keywords.length >= 2) {
-        int first = lower.indexOf(keywords[0]);
-        int last = lower.indexOf(keywords.last);
-        if (first != -1 && last != -1 && (last - first).abs() < 200) score += 15;
       }
       if (c.text.length > 3000) score -= 5;
       if (score > 0) scored.add({'chunk': c, 'score': score});
@@ -138,10 +142,9 @@ class BrainSearch {
         .toList();
     for (var r in results) {
       buffer.writeln("📖 From: ${cleanSource(r.source)}");
-      String text = r.text;
+      String text = cleanText(r.text);
       String lower = text.toLowerCase();
       int pos = -1;
-      // Prefer definition: "vulcanicity is..."
       for (var pat in [' is ', ' refers to', ' means ', ' is defined']) {
         for (var k in keywords) {
           int p = lower.indexOf(k + pat);
@@ -163,6 +166,12 @@ class BrainSearch {
         int nextStop = text.indexOf('.', end);
         if (nextStop != -1 && nextStop - end < 300) end = nextStop + 1;
         text = text.substring(start, end).trim();
+        // Stop if a NEW topic starts like "A river is..."
+        // Keep only up to 5 sentences to avoid topic jump
+        var sentences = text.split(RegExp(r'(?<=\.)\s+'));
+        if (sentences.length > 5) {
+          text = sentences.take(5).join(' ');
+        }
       }
       buffer.writeln(text);
       buffer.writeln("\n---\n");

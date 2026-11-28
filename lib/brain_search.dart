@@ -14,6 +14,14 @@ class BrainSearch {
   static bool _loaded = false;
   static String? pickedPath;
 
+  // Words to IGNORE - they appear everywhere
+  static const stopwords = {
+    'define', 'what', 'explain', 'describe', 'discuss', 'state', 'list', 'give',
+    'the', 'and', 'for', 'with', 'from', 'that', 'this', 'which', 'about',
+    'how', 'why', 'when', 'where', 'your', 'their', 'there', 'here',
+    'question', 'topic', 'answer', 'please', 'using', 'used', 'use',
+  };
+
   static Future<void> load() async {
     if (_loaded) return;
     final paths = [
@@ -71,17 +79,50 @@ class BrainSearch {
 
   static int get totalChunks => _chunks.length;
 
-  static List<BrainChunk> search(String question, {int limit = 5}) {
+  static String cleanSource(String s) {
+    var clean = s.replaceAll(RegExp(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-?'), '');
+    clean = clean.replaceAll('_', ' ').trim();
+    if (clean.isEmpty) return 'MTRDF Book';
+    return clean;
+  }
+
+  static List<BrainChunk> search(String question, {int limit = 3}) {
     if (_chunks.isEmpty) return [];
-    final words = question.toLowerCase().split(RegExp(r'[^a-z0-9]+')).where((w) => w.length > 2).toSet();
+    // 1. Get only MEANINGFUL words: field, work - not define, what, is
+    final keywords = question.toLowerCase()
+        .split(RegExp(r'[^a-z0-9]+'))
+        .where((w) => w.length > 2 && !stopwords.contains(w))
+        .toList();
+    if (keywords.isEmpty) return [];
+
     final scored = <Map<String, dynamic>>[];
     for (var c in _chunks) {
       final lower = c.text.toLowerCase();
       int score = 0;
-      for (var w in words) {
-        if (lower.contains(w)) score++;
+      int matched = 0;
+      for (var w in keywords) {
+        // Count how many times word appears, max 3 per word
+        int count = lower.split(w).length - 1;
+        if (count > 0) {
+          matched++;
+          score += count > 3 ? 3 : count;
+        }
       }
-      if (lower.contains(question.toLowerCase())) score += 5;
+      // MUST contain at least half the keywords, otherwise ignore
+      if (matched < (keywords.length / 2).ceil()) continue;
+      // BIG bonus if ALL keywords present
+      if (matched == keywords.length) score += 20;
+      // HUGE bonus if exact phrase "field work" appears together
+      if (lower.contains(keywords.join(' '))) score += 50;
+      if (lower.contains(keywords.join('-'))) score += 50;
+      // Bonus if keywords are close together (within 100 chars)
+      if (keywords.length >= 2) {
+        int first = lower.indexOf(keywords[0]);
+        int last = lower.indexOf(keywords.last);
+        if (first != -1 && last != -1 && (last - first).abs() < 200) score += 15;
+      }
+      // Penalize very long chunks - short focused answer is better
+      if (c.text.length > 3000) score -= 5;
       if (score > 0) scored.add({'chunk': c, 'score': score});
     }
     scored.sort((a, b) => (b['score'] as int).compareTo(a['score'] as int));
@@ -90,12 +131,12 @@ class BrainSearch {
 
   static String buildContext(String question) {
     final results = search(question);
-    if (results.isEmpty) return "No relevant content found in MTRDF books. Make sure you picked brain.json first.";
+    if (results.isEmpty) return "No relevant content found in MTRDF books. Try different words, e.g. 'fieldwork' as one word.";
     final buffer = StringBuffer();
-    buffer.writeln("Use ONLY the following from MTRDF books to answer:");
     for (var r in results) {
-      buffer.writeln("\n--- From: ${r.source} ---");
+      buffer.writeln("📖 From: ${cleanSource(r.source)}");
       buffer.writeln(r.text);
+      buffer.writeln("\n---\n");
     }
     return buffer.toString();
   }

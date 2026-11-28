@@ -19,7 +19,7 @@ class BrainSearch {
     'the', 'and', 'for', 'with', 'from', 'that', 'this', 'which', 'about',
     'how', 'why', 'when', 'where', 'your', 'their', 'there', 'here',
     'question', 'topic', 'answer', 'please', 'using', 'used', 'use',
-    'definition', 'meaning', 'define',
+    'definition', 'meaning',
   };
 
   static Future<void> load() async {

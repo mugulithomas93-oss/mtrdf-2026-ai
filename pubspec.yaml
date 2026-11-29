@@ -1,23 +1,19 @@
-name: mtrdf_ai
-description: "MTRDF - 2026 AI Educational App for Ugandan Teachers"
+name: mtrdf_app
+description: MTRDF - 2026 AI Educational App
 publish_to: 'none'
 version: 1.0.0+1
-
 environment:
   sdk: '>=3.0.0 <4.0.0'
-
 dependencies:
   flutter:
     sdk: flutter
   file_picker: ^8.1.2
   path_provider: ^2.1.2
   shared_preferences: ^2.2.2
-
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^3.0.0
-
 flutter:
   uses-material-design: true
   assets:

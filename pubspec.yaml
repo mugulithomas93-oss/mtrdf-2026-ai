@@ -7,9 +7,11 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  archive: ^3.4.10
   file_picker: ^8.1.2
   path_provider: ^2.1.2
   shared_preferences: ^2.2.2
+  syncfusion_flutter_pdf: ^27.1.48
 dev_dependencies:
   flutter_test:
     sdk: flutter

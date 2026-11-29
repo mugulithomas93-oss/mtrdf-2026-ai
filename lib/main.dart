@@ -1,186 +1,393 @@
 import 'dart:convert';
 import 'dart:io';
+
+import 'package:archive/archive.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:file_picker/file_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:syncfusion_flutter_pdf/pdf.dart';
 
-void main() => runApp(MTRDFApp());
+const Color brandBlue = Color(0xFF1A4B8A);
+const String appVersion = '16.0';
 
-class BrainSearch {
-  static List<Map<String, String>> _chunks = [];
-  static String pickedPath = '';
-  static bool isLoaded = false;
-  static int get totalChunks => _chunks.length;
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await BrainSearch.load();
+  runApp(const MTRDFApp());
+}
 
-  static Future<void> load() async {
-    if (_chunks.isNotEmpty) return;
-    await loadSavedBrain();
-    if (_chunks.isNotEmpty) { isLoaded = true; return; }
-    try {
-      final manifest = await rootBundle.loadString('AssetManifest.json');
-      final Map<String, dynamic> map = jsonDecode(manifest);
-      final bookFiles = map.keys.where((k) => k.startsWith('assets/books/')).toList();
-      for (final path in bookFiles) {
-        try {
-          final content = await rootBundle.loadString(path);
-          _addText(content, path.split('/').last);
-        } catch (_) {}
-      }
-      if (_chunks.isNotEmpty) await saveBrain();
-    } catch (_) {}
-    isLoaded = true;
-  }
+// -----------------------------------------------------------------------------
+// Document extraction helpers
+// -----------------------------------------------------------------------------
 
-  static Future<void> saveBrain() async {
-    try {
-      final dir = await getApplicationDocumentsDirectory();
-      final file = File('${dir.path}/mtrdf_brain.json');
-      await file.writeAsString(jsonEncode(_chunks));
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setInt('brain_total', _chunks.length);
-      await prefs.setBool('brain_saved', true);
-    } catch (_) {}
-  }
-
-  static Future<void> loadSavedBrain() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      if (!(prefs.getBool('brain_saved') ?? false)) return;
-      final dir = await getApplicationDocumentsDirectory();
-      final file = File('${dir.path}/mtrdf_brain.json');
-      if (!await file.exists()) return;
-      final List<dynamic> data = jsonDecode(await file.readAsString());
-      _chunks = data.map((e) => Map<String, String>.from((e as Map).map((k, v) => MapEntry(k.toString(), v.toString())))).toList();
-    } catch (_) { _chunks = []; }
-  }
-
-  static Future<bool> pickAndLoad() async {
-    try {
-      final result = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['pdf', 'docx', 'txt'], withData: true);
-      if (result == null || result.files.isEmpty) return false;
-      final file = result.files.first;
-      pickedPath = file.name;
-      String text = '';
-      if (file.bytes != null) {
-        try { text = utf8.decode(file.bytes!, allowMalformed: true); } catch (_) { text = ''; }
-      }
-      if (text.trim().isEmpty) text = 'Book: ${file.name}';
-      _addText(text, file.name);
-      await saveBrain();
-      return true;
-    } catch (_) { return false; }
-  }
-
-  static void _addText(String fullText, String source) {
-    final clean = fullText.replaceAll(RegExp(r'\s+'), ' ').trim();
-    if (clean.length < 50) return;
-    const chunkSize = 800;
-    for (int i = 0; i < clean.length; i += chunkSize) {
-      final end = (i + chunkSize < clean.length) ? i + chunkSize : clean.length;
-      _chunks.add({'text': clean.substring(i, end), 'source': source});
-    }
-  }
-
-  static String buildContext(String question) {
-    if (_chunks.isEmpty) return 'No relevant content found in MTRDF books.\n\nPlease upload a book in Smart Upload Center first.';
-    final q = question.toLowerCase();
-    final stopWords = {'define', 'what', 'is', 'are', 'the', 'a', 'an', 'explain', 'describe', 'give', 'meaning', 'of'};
-    final keywords = q.split(RegExp(r'[^a-z0-9]+')).where((w) => w.length > 2 && !stopWords.contains(w)).toList();
-    if (keywords.isEmpty) keywords.add(q);
-    final scored = <Map<String, dynamic>>[];
-    for (final c in _chunks) {
-      final tl = c['text']!.toLowerCase();
-      int score = 0;
-      for (final kw in keywords) { if (tl.contains(kw)) score += 3; }
-      if (keywords.isNotEmpty && tl.contains(keywords[0])) score += 2;
-      if (score > 0) scored.add({'chunk': c, 'score': score});
-    }
-    scored.sort((a, b) => (b['score'] as int).compareTo(a['score'] as int));
-    final top = scored.take(3).toList();
-    if (top.isEmpty) return 'No relevant content found in MTRDF books for "$question".\n\nTry another keyword like "faulting" or "rift valley".';
-    final buffer = StringBuffer();
-    for (final item in top) {
-      final c = item['chunk'] as Map<String, String>;
-      buffer.writeln('📖 From: ${c['source']}');
-      buffer.writeln(c['text']);
-      buffer.writeln('\n---\n');
-    }
-    return buffer.toString();
+String extractPdfText(List<int> bytes) {
+  PdfDocument? document;
+  try {
+    document = PdfDocument(inputBytes: bytes);
+    return PdfTextExtractor(document).extractText().trim();
+  } catch (_) {
+    return '';
+  } finally {
+    document?.dispose();
   }
 }
 
+String _decodeXmlEntities(String value) {
+  return value
+      .replaceAll('&amp;', '&')
+      .replaceAll('&lt;', '<')
+      .replaceAll('&gt;', '>')
+      .replaceAll('&quot;', '"')
+      .replaceAll('&apos;', "'")
+      .replaceAll('&#39;', "'");
+}
+
+String extractDocxText(List<int> bytes) {
+  try {
+    final archive = ZipDecoder().decodeBytes(bytes);
+    for (final file in archive) {
+      if (file.name == 'word/document.xml') {
+        final xml = utf8.decode(file.content as List<int>, allowMalformed: true);
+        final withBreaks = xml
+            .replaceAll(RegExp(r'<w:tab[^>]*/>'), ' ')
+            .replaceAll(RegExp(r'</w:p>'), '\n')
+            .replaceAll(RegExp(r'<w:br[^>]*/>'), '\n');
+        final plain = withBreaks.replaceAll(RegExp(r'<[^>]+>'), ' ');
+        return _decodeXmlEntities(plain)
+            .replaceAll(RegExp(r'[ \t]+'), ' ')
+            .replaceAll(RegExp(r'\n\s*\n+'), '\n\n')
+            .trim();
+      }
+    }
+  } catch (_) {
+    return '';
+  }
+  return '';
+}
+
+// -----------------------------------------------------------------------------
+// Offline document library and retrieval engine
+// This is local document search (RAG preparation), not a generative AI model.
+// -----------------------------------------------------------------------------
+
+class BrainDocument {
+  final String id;
+  final String name;
+  final String subject;
+  final String classLevel;
+  final String curriculum;
+  final String text;
+  final DateTime importedAt;
+
+  const BrainDocument({
+    required this.id,
+    required this.name,
+    required this.subject,
+    required this.classLevel,
+    required this.curriculum,
+    required this.text,
+    required this.importedAt,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'subject': subject,
+        'classLevel': classLevel,
+        'curriculum': curriculum,
+        'text': text,
+        'importedAt': importedAt.toIso8601String(),
+      };
+
+  factory BrainDocument.fromJson(Map<String, dynamic> json) {
+    return BrainDocument(
+      id: json['id']?.toString() ?? DateTime.now().microsecondsSinceEpoch.toString(),
+      name: json['name']?.toString() ?? 'Untitled document',
+      subject: json['subject']?.toString() ?? 'General',
+      classLevel: json['classLevel']?.toString() ?? 'Unspecified',
+      curriculum: json['curriculum']?.toString() ?? 'General',
+      text: json['text']?.toString() ?? '',
+      importedAt: DateTime.tryParse(json['importedAt']?.toString() ?? '') ?? DateTime.now(),
+    );
+  }
+}
+
+class SearchPassage {
+  final String documentName;
+  final String subject;
+  final String text;
+  final int score;
+
+  const SearchPassage({
+    required this.documentName,
+    required this.subject,
+    required this.text,
+    required this.score,
+  });
+}
+
+class BrainSearch {
+  static final List<BrainDocument> _documents = [];
+  static bool isLoaded = false;
+  static String lastPickedName = '';
+  static int get documentCount => _documents.length;
+  static int get totalCharacters => _documents.fold<int>(0, (sum, d) => sum + d.text.length);
+  static List<BrainDocument> get documents => List.unmodifiable(_documents);
+
+  static Future<File> _databaseFile() async {
+    final dir = await getApplicationDocumentsDirectory();
+    return File('${dir.path}/mtrdf_library_v16.json');
+  }
+
+  static Future<void> load() async {
+    if (isLoaded) return;
+    try {
+      final file = await _databaseFile();
+      if (await file.exists()) {
+        final decoded = jsonDecode(await file.readAsString());
+        if (decoded is List) {
+          _documents
+            ..clear()
+            ..addAll(decoded.whereType<Map>().map((e) => BrainDocument.fromJson(Map<String, dynamic>.from(e))));
+        }
+      }
+    } catch (_) {
+      _documents.clear();
+    }
+
+    // Import bundled plain-text study resources once, if available.
+    if (_documents.isEmpty) {
+      try {
+        final manifest = await rootBundle.loadString('AssetManifest.json');
+        final assets = (jsonDecode(manifest) as Map<String, dynamic>).keys
+            .where((path) => path.startsWith('assets/books/') && path.toLowerCase().endsWith('.txt'));
+        for (final path in assets) {
+          try {
+            final content = await rootBundle.loadString(path);
+            if (content.trim().length >= 30) {
+              _documents.add(BrainDocument(
+                id: DateTime.now().microsecondsSinceEpoch.toString(),
+                name: path.split('/').last,
+                subject: 'General',
+                classLevel: 'Unspecified',
+                curriculum: 'General',
+                text: content,
+                importedAt: DateTime.now(),
+              ));
+            }
+          } catch (_) {}
+        }
+        if (_documents.isNotEmpty) await save();
+      } catch (_) {}
+    }
+    isLoaded = true;
+  }
+
+  static Future<void> save() async {
+    try {
+      final file = await _databaseFile();
+      await file.writeAsString(jsonEncode(_documents.map((d) => d.toJson()).toList()));
+    } catch (_) {}
+  }
+
+  static Future<bool> importFile({
+    required String subject,
+    required String classLevel,
+    required String curriculum,
+  }) async {
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['pdf', 'docx', 'txt'],
+        withData: true,
+      );
+      if (result == null || result.files.isEmpty) return false;
+      final picked = result.files.first;
+      lastPickedName = picked.name;
+      final bytes = picked.bytes ?? (picked.path != null ? await File(picked.path!).readAsBytes() : null);
+      if (bytes == null || bytes.isEmpty) return false;
+
+      final lowerName = picked.name.toLowerCase();
+      String extracted;
+      if (lowerName.endsWith('.pdf')) {
+        extracted = extractPdfText(bytes);
+      } else if (lowerName.endsWith('.docx')) {
+        extracted = extractDocxText(bytes);
+      } else if (lowerName.endsWith('.txt')) {
+        extracted = utf8.decode(bytes, allowMalformed: true);
+      } else {
+        return false;
+      }
+
+      if (extracted.trim().length < 30) return false;
+      final existing = _documents.indexWhere((d) => d.name == picked.name && d.text == extracted);
+      if (existing >= 0) return false;
+
+      _documents.add(BrainDocument(
+        id: DateTime.now().microsecondsSinceEpoch.toString(),
+        name: picked.name,
+        subject: subject,
+        classLevel: classLevel,
+        curriculum: curriculum,
+        text: extracted,
+        importedAt: DateTime.now(),
+      ));
+      await save();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> deleteDocument(String id) async {
+    _documents.removeWhere((d) => d.id == id);
+    await save();
+  }
+
+  static List<SearchPassage> search(String question, {String subject = 'All', int limit = 5}) {
+    final normalized = question.toLowerCase();
+    const stopWords = {
+      'what', 'when', 'where', 'which', 'who', 'why', 'how', 'define', 'explain',
+      'describe', 'discuss', 'outline', 'state', 'give', 'the', 'and', 'for',
+      'with', 'from', 'that', 'this', 'are', 'was', 'were', 'is', 'of', 'in',
+      'to', 'a', 'an', 'on', 'by', 'it', 'its', 'between', 'importance', 'causes',
+      'effects', 'ways', 'measures', 'control', 'controlling'
+    };
+    final keywords = normalized
+        .split(RegExp(r'[^a-z0-9]+'))
+        .where((word) => word.length >= 3 && !stopWords.contains(word))
+        .toSet()
+        .toList();
+    if (keywords.isEmpty) return [];
+
+    final results = <SearchPassage>[];
+    for (final document in _documents) {
+      if (subject != 'All' && document.subject != subject) continue;
+      final text = document.text;
+      final paragraphs = text
+          .split(RegExp(r'(?<=[.!?])\s+|\n+'))
+          .map((p) => p.trim())
+          .where((p) => p.length >= 35)
+          .toList();
+      final candidates = paragraphs.isEmpty ? [text] : paragraphs;
+      for (final paragraph in candidates) {
+        final lower = paragraph.toLowerCase();
+        int score = 0;
+        for (final keyword in keywords) {
+          if (lower.contains(keyword)) score += 3;
+        }
+        if (lower.contains(normalized)) score += 5;
+        if (score > 0) {
+          results.add(SearchPassage(
+            documentName: document.name,
+            subject: document.subject,
+            text: paragraph.length > 1000 ? '${paragraph.substring(0, 1000)}鈥�' : paragraph,
+            score: score,
+          ));
+        }
+      }
+    }
+    results.sort((a, b) => b.score.compareTo(a.score));
+    return results.take(limit).toList();
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Application shell and navigation
+// -----------------------------------------------------------------------------
+
 class MTRDFApp extends StatelessWidget {
+  const MTRDFApp({super.key});
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       title: 'MTRDF - 2026 AI',
-      theme: ThemeData(primarySwatch: Colors.blue),
-      home: LoginScreen(),
+      theme: ThemeData(
+        useMaterial3: true,
+        colorScheme: ColorScheme.fromSeed(seedColor: brandBlue),
+        scaffoldBackgroundColor: const Color(0xFFF4F7FB),
+        appBarTheme: const AppBarTheme(backgroundColor: brandBlue, foregroundColor: Colors.white),
+      ),
+      home: const LoginScreen(),
     );
   }
 }
 
 class LoginScreen extends StatefulWidget {
+  const LoginScreen({super.key});
   @override
-  _LoginScreenState createState() => _LoginScreenState();
+  State<LoginScreen> createState() => _LoginScreenState();
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  final _email = TextEditingController();
-  final _pass = TextEditingController();
-  String _error = '';
+  final emailController = TextEditingController();
+  final passwordController = TextEditingController();
+  String error = '';
 
-  void _login() {
-    final email = _email.text.trim();
-    final pass = _pass.text.trim();
-    if (email.isEmpty || pass.isEmpty) {
-      setState(() => _error = '❌ Please enter Email and Password');
+  void login() {
+    final email = emailController.text.trim();
+    final password = passwordController.text;
+    if (email.isEmpty || password.isEmpty) {
+      setState(() => error = 'Please enter your username/email and password.');
       return;
     }
     if (!email.contains('@') || !email.contains('.')) {
-      setState(() => _error = '❌ Email is not correct. Example: teacher@gmail.com');
+      setState(() => error = 'Enter a valid email address.');
       return;
     }
-    if (pass.length < 4) {
-      setState(() => _error = '❌ Password must be at least 4 characters');
+    if (password.length < 4) {
+      setState(() => error = 'Password must contain at least 4 characters.');
       return;
     }
-    Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => TeacherHome()));
+    // This is a demonstration gate, not secure account authentication.
+    Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const TeacherHome()));
+  }
+
+  @override
+  void dispose() {
+    emailController.dispose();
+    passwordController.dispose();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       body: SafeArea(
-        child: SingleChildScrollView(
-          padding: EdgeInsets.all(20),
-          child: Column(
-            children: [
-              SizedBox(height: 20),
-              CircleAvatar(radius: 55, backgroundColor: Color(0xFF1A4B8A), child: Text('@\nmugThomas', textAlign: TextAlign.center, style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold))),
-              SizedBox(height: 12),
-              Text('Research and Development Foundation', style: TextStyle(color: Colors.grey)),
-              Text('MTRDF - 2026 AI', style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold, color: Color(0xFF1A4B8A))),
-              Text('EDUCATIONAL APP', style: TextStyle(color: Colors.amber, fontWeight: FontWeight.bold, letterSpacing: 2)),
-              SizedBox(height: 6),
-              Text('Ugandan Secondary School Teachers\nGeography & History', textAlign: TextAlign.center, style: TextStyle(color: Colors.grey)),
-              SizedBox(height: 12),
-              Container(padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8), decoration: BoxDecoration(color: Colors.blue.shade50, borderRadius: BorderRadius.circular(20)), child: Text('Be Loved • Be Respected • Be Successful', style: TextStyle(color: Color(0xFF1A4B8A), fontWeight: FontWeight.bold))),
-              SizedBox(height: 20),
-              TextField(controller: _email, decoration: InputDecoration(labelText: 'Email / Username', border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)))),
-              SizedBox(height: 12),
-              TextField(controller: _pass, obscureText: true, decoration: InputDecoration(labelText: 'Password', border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)))),
-              SizedBox(height: 8),
-              if (_error.isNotEmpty) Text(_error, style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
-              SizedBox(height: 12),
-              SizedBox(width: double.infinity, height: 50, child: ElevatedButton(onPressed: _login, style: ElevatedButton.styleFrom(backgroundColor: Color(0xFF1A4B8A), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(25))), child: Text('LOGIN', style: TextStyle(fontSize: 16, color: Colors.white)))),
-              SizedBox(height: 12),
-              Text('Test login: teacher@mtrdf.com / 1234', style: TextStyle(color: Colors.grey, fontSize: 12)),
-              Text('Material Design 3 Interface • Uganda', style: TextStyle(color: Colors.grey, fontSize: 12)),
-            ],
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(22),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 480),
+              child: Column(
+                children: [
+                  const SizedBox(height: 18),
+                  const CircleAvatar(radius: 48, backgroundColor: brandBlue, child: Text('MTRDF', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 20))),
+                  const SizedBox(height: 14),
+                  const Text('Research and Development Foundation', textAlign: TextAlign.center, style: TextStyle(color: Colors.black54)),
+                  const SizedBox(height: 5),
+                  const Text('MTRDF - 2026 AI', style: TextStyle(fontSize: 27, fontWeight: FontWeight.bold, color: brandBlue)),
+                  const Text('EDUCATIONAL RESEARCH ASSISTANT', style: TextStyle(color: Colors.orange, fontWeight: FontWeight.bold, letterSpacing: 1.2)),
+                  const SizedBox(height: 8),
+                  const Text('Ugandan secondary school teachers 鈥� Geography 鈥� History 鈥� Other subjects', textAlign: TextAlign.center, style: TextStyle(color: Colors.black54)),
+                  const SizedBox(height: 24),
+                  TextField(controller: emailController, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(labelText: 'Email / Username', prefixIcon: Icon(Icons.person_outline), border: OutlineInputBorder())),
+                  const SizedBox(height: 12),
+                  TextField(controller: passwordController, obscureText: true, onSubmitted: (_) => login(), decoration: const InputDecoration(labelText: 'Password', prefixIcon: Icon(Icons.lock_outline), border: OutlineInputBorder())),
+                  if (error.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 10), child: Text(error, style: const TextStyle(color: Colors.red, fontWeight: FontWeight.w600))),
+                  const SizedBox(height: 16),
+                  SizedBox(width: double.infinity, height: 50, child: FilledButton(onPressed: login, child: const Text('CONTINUE'))),
+                  const SizedBox(height: 12),
+                  const Text('Demo access: any valid email and password of 4+ characters.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: Colors.black54)),
+                  const SizedBox(height: 6),
+                  const Text('Demo login only 鈥� connect secure authentication before public release.', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, color: Colors.deepOrange)),
+                ],
+              ),
+            ),
           ),
         ),
       ),
@@ -189,24 +396,22 @@ class _LoginScreenState extends State<LoginScreen> {
 }
 
 class TeacherHome extends StatelessWidget {
-  Widget card(BuildContext context, IconData icon, Color color, String title, String subtitle, Widget page) {
-    return InkWell(
-      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => page)),
-      child: Card(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        elevation: 2,
+  const TeacherHome({super.key});
+
+  Widget homeCard(BuildContext context, IconData icon, Color color, String title, String subtitle, Widget page) {
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => page)),
         child: Padding(
-          padding: EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              CircleAvatar(backgroundColor: color, child: Icon(icon, color: Colors.white)),
-              SizedBox(height: 12),
-              Text(title, style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
-              SizedBox(height: 2),
-              Text(subtitle, style: TextStyle(color: Colors.grey)),
-            ],
-          ),
+          padding: const EdgeInsets.all(14),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            CircleAvatar(backgroundColor: color, child: Icon(icon, color: Colors.white)),
+            const Spacer(),
+            Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 4),
+            Text(subtitle, style: const TextStyle(fontSize: 12, color: Colors.black54)),
+          ]),
         ),
       ),
     );
@@ -215,23 +420,22 @@ class TeacherHome extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Color(0xFFEAF0F7),
-      appBar: AppBar(backgroundColor: Color(0xFF1A4B8A), title: Text('Jambo, Teacher 👋', style: TextStyle(color: Colors.white))),
+      appBar: AppBar(title: const Text('Jambo, Teacher 馃憢'), actions: [IconButton(tooltip: 'About MTRDF AI', onPressed: () => showAboutDialog(context: context, applicationName: 'MTRDF AI', applicationVersion: appVersion, children: const [Text('Offline document retrieval and academic teaching tools.')]), icon: const Icon(Icons.info_outline))]),
       body: Padding(
-        padding: EdgeInsets.all(12),
+        padding: const EdgeInsets.all(12),
         child: GridView.count(
           crossAxisCount: 2,
-          childAspectRatio: 0.95,
+          childAspectRatio: 1.05,
           crossAxisSpacing: 12,
           mainAxisSpacing: 12,
           children: [
-            card(context, Icons.upload_file, Colors.blue, 'Smart Upload', 'PDF / DOCX / Image', UploadScreen()),
-            card(context, Icons.folder, Colors.green, 'My Organized\nLibrary', 'S1 - S6 Sorted', LibraryScreen()),
-            card(context, Icons.bookmark, Colors.orange, 'My Saved\nResources', 'Lesson Plans', LibraryScreen()),
-            card(context, Icons.auto_awesome, Colors.purple, 'AI Studio', 'Summarize • Tests', AIResearchScreen(title: 'AI Studio')),
-            card(context, Icons.search, Colors.red, 'AI Research', 'UNEB • CBC', AIResearchScreen(title: 'AI Research Studio')),
-            card(context, Icons.school, Colors.teal, 'Mwalimu Guide', 'Teacher Help', GuideScreen()),
-            card(context, Icons.bar_chart, Colors.indigo, 'Performance\nTracker', 'Marks • Progress', GuideScreen()),
+            homeCard(context, Icons.upload_file, Colors.blue, 'Smart Upload', 'Import PDF, DOCX and TXT', const UploadScreen()),
+            homeCard(context, Icons.folder_open, Colors.green, 'My Organized Library', '${BrainSearch.documentCount} saved documents', const LibraryScreen()),
+            homeCard(context, Icons.bookmark, Colors.orange, 'Saved Resources', 'Browse your study library', const LibraryScreen()),
+            homeCard(context, Icons.auto_awesome, Colors.purple, 'AI Studio', 'Summaries and study questions', const AIResearchScreen(title: 'AI Studio')),
+            homeCard(context, Icons.search, Colors.red, 'AI Research', 'Search your own books offline', const AIResearchScreen(title: 'AI Research Studio')),
+            homeCard(context, Icons.school, Colors.teal, 'Mwalimu Guide', 'Teaching support and guidance', const GuideScreen()),
+            homeCard(context, Icons.assessment, Colors.indigo, 'Performance Tracker', 'Assessment planning', const PerformanceScreen()),
           ],
         ),
       ),
@@ -239,40 +443,143 @@ class TeacherHome extends StatelessWidget {
   }
 }
 
-class AIResearchScreen extends StatelessWidget {
-  final String title;
-  AIResearchScreen({required this.title});
-  Widget task(BuildContext context, IconData icon, Color color, String label, String prompt) {
-    return Card(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-      color: Color(0xFFFFF5F5),
-      child: ListTile(
-        leading: CircleAvatar(backgroundColor: color, child: Icon(icon, color: Colors.white)),
-        title: Text(label, style: TextStyle(fontSize: 17)),
-        trailing: Icon(Icons.chevron_right),
-        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => AskScreen(title: label, hint: prompt))),
-      ),
-    );
+// -----------------------------------------------------------------------------
+// Upload centre
+// -----------------------------------------------------------------------------
+
+class UploadScreen extends StatefulWidget {
+  const UploadScreen({super.key});
+  @override
+  State<UploadScreen> createState() => _UploadScreenState();
+}
+
+class _UploadScreenState extends State<UploadScreen> {
+  String classLevel = 'S3';
+  String subject = 'Geography';
+  String curriculum = 'UNEB';
+  String status = 'Select a document to add it to your offline library.';
+  bool importing = false;
+
+  Future<void> importDocument() async {
+    setState(() { importing = true; status = 'Selecting and extracting document鈥�'; });
+    final success = await BrainSearch.importFile(subject: subject, classLevel: classLevel, curriculum: curriculum);
+    if (!mounted) return;
+    setState(() {
+      importing = false;
+      status = success
+          ? 'Successfully imported: ${BrainSearch.lastPickedName}\nSaved locally on this device.\nLibrary documents: ${BrainSearch.documentCount}'
+          : 'No document was imported. Check that it is a readable PDF, DOCX or TXT file containing selectable text.';
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(title, style: TextStyle(color: Colors.white)), backgroundColor: Color(0xFF1A4B8A), leading: BackButton(color: Colors.white)),
-      body: Padding(
-        padding: EdgeInsets.all(14),
-        child: Column(
-          children: [
-            TextField(decoration: InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'Start New AI Task...', border: OutlineInputBorder(borderRadius: BorderRadius.circular(30)))),
-            SizedBox(height: 14),
-            task(context, Icons.description, Colors.blue, 'Summarize to Notes', 'Summarize faulting'),
-            task(context, Icons.book, Colors.green, 'PDF to CBC Lesson Plan', 'Create CBC lesson plan on faulting'),
-            task(context, Icons.video_collection, Colors.orange, 'PDF to Video', 'Make video script on faulting'),
-            task(context, Icons.quiz, Colors.red, 'Solve UNEB Questions', 'define faulting'),
-            task(context, Icons.edit_note, Colors.purple, 'Create Tests', 'Create test on faulting'),
-          ],
-        ),
-      ),
+      appBar: AppBar(title: const Text('Smart Upload Center')),
+      body: ListView(padding: const EdgeInsets.all(16), children: [
+        Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('Organize this document', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<String>(value: classLevel, decoration: const InputDecoration(labelText: 'Class level', border: OutlineInputBorder()), items: ['S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'General'].map((v) => DropdownMenuItem(value: v, child: Text(v))).toList(), onChanged: (v) => setState(() => classLevel = v ?? classLevel)),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<String>(value: subject, decoration: const InputDecoration(labelText: 'Subject', border: OutlineInputBorder()), items: ['Geography', 'History', 'CRE', 'IRE', 'Biology', 'Chemistry', 'Physics', 'English', 'Mathematics', 'General'].map((v) => DropdownMenuItem(value: v, child: Text(v))).toList(), onChanged: (v) => setState(() => subject = v ?? subject)),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<String>(value: curriculum, decoration: const InputDecoration(labelText: 'Curriculum / examination', border: OutlineInputBorder()), items: ['CBC', 'UNEB', 'UACE', 'General'].map((v) => DropdownMenuItem(value: v, child: Text(v))).toList(), onChanged: (v) => setState(() => curriculum = v ?? curriculum)),
+        ]))),
+        const SizedBox(height: 12),
+        FilledButton.icon(onPressed: importing ? null : importDocument, icon: const Icon(Icons.file_open), label: Text(importing ? 'IMPORTING鈥�' : 'SELECT PDF / DOCX / TXT')),
+        const SizedBox(height: 12),
+        Card(child: Padding(padding: const EdgeInsets.all(16), child: Text(status, style: const TextStyle(height: 1.5)))),
+        const SizedBox(height: 8),
+        const Text('Supported in this version: text-based PDF, DOCX and TXT. Scanned-image OCR, direct camera scanning and password-protected PDFs are not yet implemented.', style: TextStyle(fontSize: 12, color: Colors.black54)),
+      ]),
+    );
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Library management
+// -----------------------------------------------------------------------------
+
+class LibraryScreen extends StatefulWidget {
+  const LibraryScreen({super.key});
+  @override
+  State<LibraryScreen> createState() => _LibraryScreenState();
+}
+
+class _LibraryScreenState extends State<LibraryScreen> {
+  String filter = 'All';
+
+  @override
+  Widget build(BuildContext context) {
+    final subjects = ['All', ...{for (final d in BrainSearch.documents) d.subject}];
+    final docs = BrainSearch.documents.where((d) => filter == 'All' || d.subject == filter).toList();
+    return Scaffold(
+      appBar: AppBar(title: Text('My Library (${BrainSearch.documentCount})')),
+      body: Column(children: [
+        Padding(padding: const EdgeInsets.all(12), child: DropdownButtonFormField<String>(value: filter, decoration: const InputDecoration(labelText: 'Filter by subject', border: OutlineInputBorder()), items: subjects.map((s) => DropdownMenuItem(value: s, child: Text(s))).toList(), onChanged: (v) => setState(() => filter = v ?? 'All'))),
+        Expanded(child: docs.isEmpty
+            ? const Center(child: Padding(padding: EdgeInsets.all(24), child: Text('No documents found. Use Smart Upload to add your books and notes.', textAlign: TextAlign.center)))
+            : ListView.builder(itemCount: docs.length, itemBuilder: (context, index) {
+                final doc = docs[index];
+                return Card(margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5), child: ListTile(
+                  leading: const CircleAvatar(child: Icon(Icons.description)),
+                  title: Text(doc.name, maxLines: 2, overflow: TextOverflow.ellipsis),
+                  subtitle: Text('${doc.subject} 鈥� ${doc.classLevel} 鈥� ${doc.curriculum}\n${doc.text.length} characters', style: const TextStyle(fontSize: 11)),
+                  isThreeLine: true,
+                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => DocumentPreviewScreen(document: doc))),
+                  trailing: IconButton(icon: const Icon(Icons.delete_outline, color: Colors.red), onPressed: () async {
+                    final confirm = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(title: const Text('Delete document?'), content: Text('Remove ${doc.name} from this device?'), actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Delete'))]));
+                    if (confirm == true) { await BrainSearch.deleteDocument(doc.id); if (mounted) setState(() {}); }
+                  }),
+                ));
+              })),
+      ]),
+    );
+  }
+}
+
+class DocumentPreviewScreen extends StatelessWidget {
+  final BrainDocument document;
+  const DocumentPreviewScreen({super.key, required this.document});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(appBar: AppBar(title: Text(document.name, maxLines: 1, overflow: TextOverflow.ellipsis)), body: SelectionArea(child: ListView(padding: const EdgeInsets.all(16), children: [
+      Text('${document.subject} 鈥� ${document.classLevel} 鈥� ${document.curriculum}', style: const TextStyle(color: Colors.black54)),
+      const Divider(height: 24),
+      Text(document.text, style: const TextStyle(height: 1.5)),
+    ])));
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Research and AI Studio screens: grounded local retrieval, not generated prose
+// -----------------------------------------------------------------------------
+
+class AIResearchScreen extends StatelessWidget {
+  final String title;
+  const AIResearchScreen({super.key, required this.title});
+
+  @override
+  Widget build(BuildContext context) {
+    final tasks = <(IconData, Color, String, String)>[
+      (Icons.search, Colors.blue, 'Search my books', 'Search uploaded books for an academic topic.'),
+      (Icons.summarize, Colors.green, 'Find supporting passages', 'Find passages in my library that support a topic.'),
+      (Icons.quiz, Colors.deepOrange, 'Prepare revision points', 'Find revision material from my uploaded books.'),
+      (Icons.edit_note, Colors.purple, 'Research question', 'Search my documents for information relevant to a research question.'),
+    ];
+    return Scaffold(
+      appBar: AppBar(title: Text(title)),
+      body: ListView(padding: const EdgeInsets.all(12), children: [
+        Card(color: Colors.blue.shade50, child: const Padding(padding: EdgeInsets.all(14), child: Text('Offline research searches the documents you have imported and shows matching passages with their source names. It does not yet generate new AI-written answers.', style: TextStyle(height: 1.4)))),
+        const SizedBox(height: 8),
+        ...tasks.map((task) => Card(child: ListTile(
+          leading: CircleAvatar(backgroundColor: task.$2, child: Icon(task.$1, color: Colors.white)),
+          title: Text(task.$3), subtitle: Text(task.$4), trailing: const Icon(Icons.chevron_right),
+          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => AskScreen(title: task.$3, hint: task.$4))),
+        ))),
+      ]),
     );
   }
 }
@@ -280,114 +587,115 @@ class AIResearchScreen extends StatelessWidget {
 class AskScreen extends StatefulWidget {
   final String title;
   final String hint;
-  AskScreen({required this.title, required this.hint});
+  const AskScreen({super.key, required this.title, required this.hint});
   @override
-  _AskScreenState createState() => _AskScreenState();
+  State<AskScreen> createState() => _AskScreenState();
 }
 
 class _AskScreenState extends State<AskScreen> {
-  final _ctrl = TextEditingController();
-  String _answer = 'Type your question and tap Ask';
-  bool _loading = false;
+  final controller = TextEditingController();
+  List<SearchPassage> passages = [];
+  bool searched = false;
+  String selectedSubject = 'All';
 
-  @override
-  void initState() { super.initState(); BrainSearch.load(); }
-
-  Future<void> _ask() async {
-    if (_ctrl.text.trim().isEmpty) return;
-    setState(() => _loading = true);
-    await BrainSearch.load();
-    final ctx = BrainSearch.buildContext(_ctrl.text.trim());
+  void ask() {
+    final question = controller.text.trim();
+    if (question.isEmpty) return;
     setState(() {
-      _answer = 'Brain ready: ${BrainSearch.totalChunks} chunks\n\n✅ ANSWER FROM YOUR MTRDF BOOKS\n\n$ctx';
-      _loading = false;
+      passages = BrainSearch.search(question, subject: selectedSubject, limit: 8);
+      searched = true;
     });
   }
 
   @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: Text(widget.title, style: TextStyle(color: Colors.white)), backgroundColor: Color(0xFF1A4B8A)),
-      body: Padding(
-        padding: EdgeInsets.all(16),
-        child: Column(
-          children: [
-            TextField(controller: _ctrl, decoration: InputDecoration(hintText: widget.hint, border: OutlineInputBorder())),
-            SizedBox(height: 12),
-            SizedBox(width: double.infinity, child: ElevatedButton(onPressed: _ask, style: ElevatedButton.styleFrom(backgroundColor: Color(0xFF1A4B8A)), child: Text('Ask AI', style: TextStyle(color: Colors.white)))),
-            SizedBox(height: 8),
-            Row(
-              children: [
-                TextButton.icon(onPressed: () { Clipboard.setData(ClipboardData(text: _answer)); ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Copied ✅'))); }, icon: Icon(Icons.copy), label: Text('Copy')),
-                TextButton.icon(onPressed: () => setState(() => _answer = 'Type your question and tap Ask'), icon: Icon(Icons.delete), label: Text('Clear')),
-              ],
-            ),
-            SizedBox(height: 8),
-            Expanded(child: SingleChildScrollView(child: SelectableText(_loading ? 'Searching books...' : _answer))),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class UploadScreen extends StatefulWidget {
-  @override
-  _UploadScreenState createState() => _UploadScreenState();
-}
-
-class _UploadScreenState extends State<UploadScreen> {
-  String? _classLevel, _subject, _curriculum;
-  String _status = '';
-
-  Widget uploadBtn(IconData icon, String label) {
-    return InkWell(
-      onTap: () async {
-        final ok = await BrainSearch.pickAndLoad();
-        setState(() => _status = ok ? '✅ File picked: ${BrainSearch.pickedPath}\nSaved! Total chunks: ${BrainSearch.totalChunks}\nIt will stay even after you close app.' : 'No file picked');
-      },
-      child: Card(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        child: Padding(padding: EdgeInsets.symmetric(vertical: 20), child: Column(children: [Icon(icon, color: Color(0xFF1A4B8A), size: 32), SizedBox(height: 8), Text(label, style: TextStyle(fontWeight: FontWeight.bold))])),
-      ),
-    );
-  }
+  void dispose() { controller.dispose(); super.dispose(); }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text('Smart Upload Center', style: TextStyle(color: Colors.white)), backgroundColor: Color(0xFF1A4B8A), leading: BackButton(color: Colors.white)),
-      body: SingleChildScrollView(
-        padding: EdgeInsets.all(14),
-        child: Column(
-          children: [
-            Row(children: [Expanded(child: uploadBtn(Icons.picture_as_pdf, 'Upload PDF')), SizedBox(width: 12), Expanded(child: uploadBtn(Icons.description, 'Upload DOCX'))]),
-            SizedBox(height: 12),
-            Row(children: [Expanded(child: uploadBtn(Icons.image, 'Upload Image')), SizedBox(width: 12), Expanded(child: uploadBtn(Icons.camera_alt, 'Camera Scan'))]),
-            SizedBox(height: 12),
-            SizedBox(width: 180, child: uploadBtn(Icons.text_fields, 'Paste Text')),
-            SizedBox(height: 16),
-            Text('Auto-Sort Settings', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-            DropdownButtonFormField<String>(value: _classLevel, hint: Text('Class Level'), items: ['S1', 'S2', 'S3', 'S4', 'S5', 'S6'].map((e) => DropdownMenuItem(value: e, child: Text(e))).toList(), onChanged: (v) => setState(() => _classLevel = v)),
-            DropdownButtonFormField<String>(value: _subject, hint: Text('Subject'), items: ['Geography', 'History', 'CRE', 'English'].map((e) => DropdownMenuItem(value: e, child: Text(e))).toList(), onChanged: (v) => setState(() => _subject = v)),
-            DropdownButtonFormField<String>(value: _curriculum, hint: Text('Curriculum'), items: ['CBC', 'UNEB', 'UACE'].map((e) => DropdownMenuItem(value: e, child: Text(e))).toList(), onChanged: (v) => setState(() => _curriculum = v)),
-            SizedBox(height: 16),
-            SizedBox(width: double.infinity, height: 50, child: ElevatedButton(onPressed: () => setState(() => _status = '✅ Processed & Sorted to Library\nClass: $_classLevel | Subject: $_subject | Curriculum: $_curriculum\nBrain saved: ${BrainSearch.totalChunks} chunks'), style: ElevatedButton.styleFrom(backgroundColor: Color(0xFF1A4B8A), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(25))), child: Text('Process & Sort to Library', style: TextStyle(color: Colors.white)))),
-            SizedBox(height: 12),
-            Text(_status, textAlign: TextAlign.center),
-          ],
-        ),
-      ),
+      appBar: AppBar(title: Text(widget.title)),
+      body: Column(children: [
+        Padding(padding: const EdgeInsets.fromLTRB(12, 12, 12, 4), child: TextField(controller: controller, minLines: 1, maxLines: 3, textInputAction: TextInputAction.search, onSubmitted: (_) => ask(), decoration: InputDecoration(hintText: widget.hint, border: const OutlineInputBorder(), suffixIcon: IconButton(onPressed: ask, icon: const Icon(Icons.search))))),
+        Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6), child: Row(children: [const Text('Subject: '), const SizedBox(width: 8), Expanded(child: DropdownButton<String>(isExpanded: true, value: selectedSubject, items: ['All', 'Geography', 'History', 'CRE', 'IRE', 'Biology', 'Chemistry', 'Physics', 'English', 'Mathematics', 'General'].map((s) => DropdownMenuItem(value: s, child: Text(s))).toList(), onChanged: (v) => setState(() => selectedSubject = v ?? 'All')))])),
+        SizedBox(width: double.infinity, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: FilledButton.icon(onPressed: ask, icon: const Icon(Icons.auto_awesome), label: const Text('SEARCH MY OFFLINE LIBRARY')))),
+        Expanded(child: !searched
+            ? const Center(child: Text('Enter a question or topic to search your books.'))
+            : passages.isEmpty
+                ? const Center(child: Padding(padding: EdgeInsets.all(24), child: Text('No matching passages were found. Upload relevant books or try different keywords.', textAlign: TextAlign.center)))
+                : ListView.builder(padding: const EdgeInsets.all(12), itemCount: passages.length, itemBuilder: (context, index) {
+                    final p = passages[index];
+                    return Card(child: Padding(padding: const EdgeInsets.all(14), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Row(children: [Expanded(child: Text(p.documentName, style: const TextStyle(fontWeight: FontWeight.bold))), Chip(label: Text(p.subject, style: const TextStyle(fontSize: 10)))]),
+                      const SizedBox(height: 6),
+                      SelectableText(p.text, style: const TextStyle(height: 1.45)),
+                      const SizedBox(height: 8),
+                      Align(alignment: Alignment.centerRight, child: Text('Match score: ${p.score}', style: const TextStyle(fontSize: 10, color: Colors.black54))),
+                      Align(alignment: Alignment.centerRight, child: TextButton.icon(onPressed: () => Clipboard.setData(ClipboardData(text: '${p.documentName}\n${p.text}')).then((_) { if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Passage copied'))); }), icon: const Icon(Icons.copy, size: 16), label: const Text('Copy passage'))),
+                    ])));
+                  })),
+      ]),
     );
   }
 }
 
-class LibraryScreen extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) => Scaffold(appBar: AppBar(title: Text('My Organized Library', style: TextStyle(color: Colors.white)), backgroundColor: Color(0xFF1A4B8A)), body: Center(child: Text('My Organized Library\nS1 - S6 Sorted\n\nTotal Brain Chunks: ${BrainSearch.totalChunks}')));
-}
+// -----------------------------------------------------------------------------
+// Teacher support pages
+// -----------------------------------------------------------------------------
 
 class GuideScreen extends StatelessWidget {
+  const GuideScreen({super.key});
   @override
-  Widget build(BuildContext context) => Scaffold(appBar: AppBar(title: Text('Mwalimu Guide', style: TextStyle(color: Colors.white)), backgroundColor: Color(0xFF1A4B8A)), body: Center(child: Text('Mwalimu Guide\nTeacher Help • Performance Tracker')));
+  Widget build(BuildContext context) {
+    final guides = [
+      ('Lesson preparation', 'Use the relevant syllabus, identify learning outcomes, prepare teaching activities and plan assessment.'),
+      ('Learner-centred teaching', 'Use discussions, demonstrations, fieldwork, maps, experiments and locally available materials.'),
+      ('Assessment', 'Align assessment tasks with the intended learning outcomes and provide clear marking guidance.'),
+      ('Academic integrity', 'Check source documents, distinguish evidence from opinion and acknowledge sources when preparing reports.'),
+    ];
+    return Scaffold(appBar: AppBar(title: const Text('Mwalimu Guide')), body: ListView(padding: const EdgeInsets.all(12), children: guides.map((g) => Card(child: ExpansionTile(title: Text(g.$1, style: const TextStyle(fontWeight: FontWeight.bold)), children: [Padding(padding: const EdgeInsets.all(16), child: Text(g.$2, style: const TextStyle(height: 1.5)))]))).toList()));
+  }
+}
+
+class PerformanceScreen extends StatefulWidget {
+  const PerformanceScreen({super.key});
+  @override
+  State<PerformanceScreen> createState() => _PerformanceScreenState();
+}
+
+class _PerformanceScreenState extends State<PerformanceScreen> {
+  final learnerController = TextEditingController();
+  final markController = TextEditingController();
+  final List<(String, double)> records = [];
+
+  void addRecord() {
+    final name = learnerController.text.trim();
+    final mark = double.tryParse(markController.text.trim());
+    if (name.isEmpty || mark == null || mark < 0 || mark > 100) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Enter a learner name and a mark from 0 to 100.')));
+      return;
+    }
+    setState(() { records.add((name, mark)); learnerController.clear(); markController.clear(); });
+  }
+
+  @override
+  void dispose() { learnerController.dispose(); markController.dispose(); super.dispose(); }
+
+  @override
+  Widget build(BuildContext context) {
+    final average = records.isEmpty ? 0.0 : records.fold<double>(0, (sum, r) => sum + r.$2) / records.length;
+    return Scaffold(appBar: AppBar(title: const Text('Performance Tracker')), body: ListView(padding: const EdgeInsets.all(16), children: [
+      const Text('Simple session tracker', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+      const SizedBox(height: 6),
+      const Text('This first version keeps records only while this screen remains open. Persistent class registers and export will be added in a later release.', style: TextStyle(color: Colors.black54)),
+      const SizedBox(height: 14),
+      TextField(controller: learnerController, decoration: const InputDecoration(labelText: 'Learner name', border: OutlineInputBorder())),
+      const SizedBox(height: 10),
+      TextField(controller: markController, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Mark (0鈥�100)', border: OutlineInputBorder())),
+      const SizedBox(height: 10),
+      FilledButton.icon(onPressed: addRecord, icon: const Icon(Icons.add), label: const Text('Add result')),
+      const SizedBox(height: 16),
+      Card(child: ListTile(title: const Text('Class average'), trailing: Text('${average.toStringAsFixed(1)}%', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)), subtitle: Text('${records.length} learner record(s)'))),
+      ...records.map((r) => Card(child: ListTile(title: Text(r.$1), trailing: Text('${r.$2.toStringAsFixed(1)}%')))),
+    ]));
+  }
 }

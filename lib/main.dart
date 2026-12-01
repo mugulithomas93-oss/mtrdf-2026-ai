@@ -751,13 +751,13 @@ class MTRDFApp extends StatelessWidget {
           foregroundColor: Colors.white,
           centerTitle: false,
         ),
-        cardTheme: CardThemeData(
-          elevation: 1,
-          color: const Color(0xFFF5F5FB),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-          ),
-        ),
+        cardTheme: CardTheme(
+  elevation: 1,
+  color: const Color(0xFFF5F5FB),
+  shape: RoundedRectangleBorder(
+    borderRadius: BorderRadius.circular(16),
+  ),
+),
         inputDecorationTheme: const InputDecorationTheme(
           filled: true,
           fillColor: Colors.white,

@@ -12,11 +12,11 @@ import 'package:syncfusion_flutter_pdf/pdf.dart';
 
 const Color brandBlue = Color(0xFF1A4B8A);
 const Color pageColor = Color(0xFFF4F7FB);
-const String appVersion = '18.0.0';
+const String appVersion = '18.0';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await BrainStore.load();
+  await BrainSearch.load();
   runApp(const MTRDFApp());
 }
 
@@ -25,20 +25,31 @@ Future<void> main() async {
 // ============================================================
 
 String extractPdfText(List<int> bytes) {
-  PdfDocument? pdf;
+  PdfDocument? document;
   try {
-    pdf = PdfDocument(inputBytes: bytes);
-    return PdfTextExtractor(pdf).extractText().trim();
-  } catch (e) {
+    document = PdfDocument(inputBytes: bytes);
+    return PdfTextExtractor(document).extractText().trim();
+  } catch (_) {
     return '';
   } finally {
-    pdf?.dispose();
+    document?.dispose();
   }
+}
+
+String decodeXml(String value) {
+  return value
+      .replaceAll('&amp;', '&')
+      .replaceAll('&lt;', '<')
+      .replaceAll('&gt;', '>')
+      .replaceAll('&quot;', '"')
+      .replaceAll('&apos;', "'")
+      .replaceAll('&#39;', "'");
 }
 
 String extractDocxText(List<int> bytes) {
   try {
     final archive = ZipDecoder().decodeBytes(bytes);
+
     for (final file in archive) {
       if (file.name == 'word/document.xml') {
         final xml = utf8.decode(
@@ -49,173 +60,271 @@ String extractDocxText(List<int> bytes) {
         final formatted = xml
             .replaceAll(RegExp(r'<w:tab[^>]*/>'), ' ')
             .replaceAll(RegExp(r'</w:p>'), '\n')
-            .replaceAll(RegExp(r'<w:br[^>]*/>'), '\n');
+            .replaceAll(RegExp(r'<w:br[^>]*/>'), '\n')
+            .replaceAll(RegExp(r'<[^>]+>'), ' ');
 
-        final plain = formatted.replaceAll(
-          RegExp(r'<[^>]+>'),
-          ' ',
-        );
-
-        return plain
-    .replaceAll('&amp;', '&')
-    .replaceAll('&lt;', '<')
-    .replaceAll('&gt;', '>')
-    .replaceAll('&quot;', '"')
-    .replaceAll(RegExp(r'&#39;|&apos;'), "'")
-    .replaceAll(RegExp(r'[ \t]+'), ' ')
-    .replaceAll(RegExp(r'\n\s*\n+'), '\n\n')
-    .trim();
+        return decodeXml(formatted)
+            .replaceAll(RegExp(r'[ \t]+'), ' ')
+            .replaceAll(RegExp(r'\n\s*\n+'), '\n\n')
+            .trim();
       }
     }
   } catch (_) {}
+
   return '';
 }
 
 // ============================================================
-// DOCUMENT MODEL
+// DATA MODELS
 // ============================================================
 
-class MTRDFDocument {
+class BrainDocument {
   final String id;
-  String name;
-  String subject;
-  String classLevel;
-  String curriculum;
-  String text;
-  bool saved;
+  final String name;
+  final String subject;
+  final String classLevel;
+  final String curriculum;
+  final String text;
   final DateTime importedAt;
 
-  MTRDFDocument({
+  const BrainDocument({
     required this.id,
     required this.name,
     required this.subject,
     required this.classLevel,
     required this.curriculum,
     required this.text,
-    this.saved = false,
     required this.importedAt,
   });
 
   Map<String, dynamic> toJson() => {
-    'id': id,
-    'name': name,
-    'subject': subject,
-    'classLevel': classLevel,
-    'curriculum': curriculum,
-    'text': text,
-    'saved': saved,
-    'importedAt': importedAt.toIso8601String(),
-  };
+        'id': id,
+        'name': name,
+        'subject': subject,
+        'classLevel': classLevel,
+        'curriculum': curriculum,
+        'text': text,
+        'importedAt': importedAt.toIso8601String(),
+      };
 
-  factory MTRDFDocument.fromJson(Map<String, dynamic> j) {
-    return MTRDFDocument(
-      id: j['id']?.toString() ??
+  factory BrainDocument.fromJson(Map<String, dynamic> json) {
+    return BrainDocument(
+      id: json['id']?.toString() ??
           DateTime.now().microsecondsSinceEpoch.toString(),
-      name: j['name']?.toString() ?? 'Untitled document',
-      subject: j['subject']?.toString() ?? 'General',
-      classLevel: j['classLevel']?.toString() ?? 'General',
-      curriculum: j['curriculum']?.toString() ?? 'General',
-      text: j['text']?.toString() ?? '',
-      saved: j['saved'] == true,
+      name: json['name']?.toString() ?? 'Untitled document',
+      subject: json['subject']?.toString() ?? 'General',
+      classLevel: json['classLevel']?.toString() ?? 'General',
+      curriculum: json['curriculum']?.toString() ?? 'General',
+      text: json['text']?.toString() ?? '',
       importedAt: DateTime.tryParse(
-        j['importedAt']?.toString() ?? '',
-      ) ?? DateTime.now(),
+            json['importedAt']?.toString() ?? '',
+          ) ??
+          DateTime.now(),
     );
   }
 }
 
-class BrainPassage {
-  final String text;
-  final String source;
+class BrainChunk {
+  final String docName;
   final String subject;
   final String classLevel;
   final String curriculum;
+  final String text;
 
-  const BrainPassage({
+  const BrainChunk({
+    required this.docName,
+    required this.subject,
+    required this.classLevel,
+    required this.curriculum,
     required this.text,
-    required this.source,
-    this.subject = 'General',
-    this.classLevel = 'General',
-    this.curriculum = 'General',
   });
 
   Map<String, dynamic> toJson() => {
-    'text': text,
-    'source': source,
-    'subject': subject,
-    'classLevel': classLevel,
-    'curriculum': curriculum,
-  };
+        'docName': docName,
+        'subject': subject,
+        'classLevel': classLevel,
+        'curriculum': curriculum,
+        'text': text,
+      };
 
-  factory BrainPassage.fromJson(Map<String, dynamic> j) {
-    return BrainPassage(
-      text: j['text']?.toString() ??
-          j['content']?.toString() ?? '',
-      source: j['source']?.toString() ??
-          j['docName']?.toString() ??
-          j['name']?.toString() ?? 'Imported brain',
-      subject: j['subject']?.toString() ?? 'General',
-      classLevel: j['classLevel']?.toString() ?? 'General',
-      curriculum: j['curriculum']?.toString() ?? 'General',
+  factory BrainChunk.fromJson(Map<String, dynamic> json) {
+    return BrainChunk(
+      docName: json['docName']?.toString() ?? 'Recovered resource',
+      subject: json['subject']?.toString() ?? 'General',
+      classLevel: json['classLevel']?.toString() ?? 'General',
+      curriculum: json['curriculum']?.toString() ?? 'General',
+      text: json['text']?.toString() ?? '',
     );
   }
 }
 
-class SearchResult {
-  final String text;
-  final String source;
+class SearchPassage {
+  final String documentName;
   final String subject;
+  final String classLevel;
+  final String text;
   final int score;
 
-  const SearchResult({
-    required this.text,
-    required this.source,
+  const SearchPassage({
+    required this.documentName,
     required this.subject,
+    required this.classLevel,
+    required this.text,
     required this.score,
   });
 }
 
 // ============================================================
-// OFFLINE KNOWLEDGE DATABASE
+// OFFLINE RESEARCH ENGINE
 // ============================================================
 
-class BrainStore {
-  static final List<MTRDFDocument> documents = [];
-  static final List<BrainPassage> passages = [];
-  static final List<BrainPassage> legacyPassages = [];
+class BrainSearch {
+  static final List<BrainDocument> _documents = [];
+  static final List<BrainChunk> _chunks = [];
 
-  static bool loaded = false;
-  static String lastImported = '';
+  static bool isLoaded = false;
+  static String lastPickedName = '';
 
-  static int get documentCount => documents.length;
-
-  static int get chunkCount =>
-      passages.length + legacyPassages.length;
+  static int get documentCount => _documents.length;
+  static int get chunkCount => _chunks.length;
 
   static int get totalCharacters =>
-      documents.fold(0, (sum, d) => sum + d.text.length);
+      _documents.fold(0, (sum, d) => sum + d.text.length);
 
-  static Future<Directory> get _directory =>
-      getApplicationDocumentsDirectory();
+  static List<BrainDocument> get documents =>
+      List.unmodifiable(_documents);
 
-  static Future<File> get _documentsFile async {
-    final dir = await _directory;
-    return File('${dir.path}/mtrdf_documents_v18.json');
+  static List<BrainChunk> get chunks => List.unmodifiable(_chunks);
+
+  static Future<File> _databaseFile() async {
+    final dir = await getApplicationDocumentsDirectory();
+    return File('${dir.path}/mtrdf_library_v18.json');
   }
 
-  static Future<File> get _brainFile async {
-    final dir = await _directory;
-    return File('${dir.path}/mtrdf_brain_v18.json');
+  static Future<File> _brainFile() async {
+    final dir = await getApplicationDocumentsDirectory();
+    return File('${dir.path}/brain.json');
   }
 
-  static Future<File> get _legacyFile async {
-    final dir = await _directory;
-    return File('${dir.path}/mtrdf_legacy_brain_v18.json');
+  // ----------------------------------------------------------
+  // LOAD AND SAVE
+  // ----------------------------------------------------------
+
+  static Future<void> load() async {
+    if (isLoaded) return;
+
+    // Load organized documents.
+    try {
+      final file = await _databaseFile();
+
+      if (await file.exists()) {
+        final decoded = jsonDecode(await file.readAsString());
+
+        if (decoded is List) {
+          _documents.clear();
+
+          _documents.addAll(
+            decoded.whereType<Map>().map(
+                  (e) => BrainDocument.fromJson(
+                    Map<String, dynamic>.from(e),
+                  ),
+                ),
+          );
+        }
+      }
+    } catch (_) {}
+
+    // Recover an older organized database if necessary.
+    if (_documents.isEmpty) {
+      try {
+        final oldFile = File(
+          '${(await getApplicationDocumentsDirectory()).path}/mtrdf_library_v17.json',
+        );
+
+        if (await oldFile.exists()) {
+          final decoded = jsonDecode(await oldFile.readAsString());
+
+          if (decoded is List) {
+            _documents.addAll(
+              decoded.whereType<Map>().map(
+                    (e) => BrainDocument.fromJson(
+                      Map<String, dynamic>.from(e),
+                    ),
+                  ),
+            );
+          }
+        }
+      } catch (_) {}
+    }
+
+    // Load brain passages independently.
+    await loadBrain();
+
+    // Create chunks from documents only when necessary.
+    if (_chunks.isEmpty && _documents.isNotEmpty) {
+      await rebuildBrainAndSave();
+    }
+
+    isLoaded = true;
   }
 
-  static List<BrainPassage> makePassages(MTRDFDocument doc) {
-    final output = <BrainPassage>[];
+  static Future<void> loadBrain() async {
+    try {
+      final file = await _brainFile();
+
+      if (!await file.exists()) return;
+
+      final decoded = jsonDecode(await file.readAsString());
+
+      if (decoded is List) {
+        _chunks.clear();
+
+        _chunks.addAll(
+          decoded.whereType<Map>().map(
+                (e) => BrainChunk.fromJson(
+                  Map<String, dynamic>.from(e),
+                ),
+              ),
+        );
+      }
+    } catch (_) {}
+  }
+
+  static Future<void> saveDocuments() async {
+    try {
+      final file = await _databaseFile();
+
+      await file.writeAsString(
+        jsonEncode(_documents.map((d) => d.toJson()).toList()),
+      );
+    } catch (_) {}
+  }
+
+  static Future<void> saveBrain() async {
+    try {
+      final file = await _brainFile();
+
+      await file.writeAsString(
+        jsonEncode(_chunks.map((c) => c.toJson()).toList()),
+      );
+    } catch (_) {}
+  }
+
+  static Future<void> save() async {
+    await saveDocuments();
+    await saveBrain();
+  }
+
+  // ----------------------------------------------------------
+  // TEXT CHUNKING
+  // ----------------------------------------------------------
+
+  static List<BrainChunk> makeChunks(BrainDocument doc) {
+    final output = <BrainChunk>[];
+
     final text = doc.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+
+    if (text.isEmpty) return output;
 
     const size = 900;
     const overlap = 150;
@@ -226,162 +335,57 @@ class BrainStore {
       int end = (start + size).clamp(0, text.length);
 
       if (end < text.length) {
-        final dot = text.lastIndexOf('. ', end);
-        if (dot > start + 200) end = dot + 1;
+        final boundary = text.lastIndexOf('. ', end);
+
+        if (boundary > start + 200) {
+          end = boundary + 1;
+        }
       }
 
-      final section = text.substring(start, end).trim();
+      final content = text.substring(start, end).trim();
 
-      if (section.length >= 30) {
-        output.add(BrainPassage(
-          text: section,
-          source: doc.name,
-          subject: doc.subject,
-          classLevel: doc.classLevel,
-          curriculum: doc.curriculum,
-        ));
+      if (content.length >= 35) {
+        output.add(
+          BrainChunk(
+            docName: doc.name,
+            subject: doc.subject,
+            classLevel: doc.classLevel,
+            curriculum: doc.curriculum,
+            text: content,
+          ),
+        );
       }
 
       if (end >= text.length) break;
+
       start = end - overlap;
     }
 
     return output;
   }
 
-  static Future<void> load() async {
-    if (loaded) return;
+  static Future<void> rebuildBrainAndSave() async {
+    // Preserve recovered passages not represented by documents.
+    final recovered = _chunks.where((chunk) {
+      return !_documents.any((doc) => doc.name == chunk.docName);
+    }).toList();
 
-    try {
-      final file = await _documentsFile;
+    _chunks
+      ..clear()
+      ..addAll(recovered);
 
-      if (await file.exists()) {
-        final data = jsonDecode(await file.readAsString());
-
-        if (data is List) {
-          documents
-            ..clear()
-            ..addAll(data.whereType<Map>().map(
-              (e) => MTRDFDocument.fromJson(
-                Map<String, dynamic>.from(e),
-              ),
-            ));
-        }
-      }
-    } catch (_) {
-      documents.clear();
+    for (final doc in _documents) {
+      _chunks.addAll(makeChunks(doc));
     }
 
-    try {
-      final file = await _brainFile;
-
-      if (await file.exists()) {
-        final data = jsonDecode(await file.readAsString());
-
-        if (data is List) {
-          passages
-            ..clear()
-            ..addAll(data.whereType<Map>().map(
-              (e) => BrainPassage.fromJson(
-                Map<String, dynamic>.from(e),
-              ),
-            ));
-        }
-      }
-    } catch (_) {
-      passages.clear();
-    }
-
-    try {
-      final file = await _legacyFile;
-
-      if (await file.exists()) {
-        final data = jsonDecode(await file.readAsString());
-
-        if (data is List) {
-          legacyPassages
-            ..clear()
-            ..addAll(data.whereType<Map>().map(
-              (e) => BrainPassage.fromJson(
-                Map<String, dynamic>.from(e),
-              ),
-            ));
-        }
-      }
-    } catch (_) {
-      legacyPassages.clear();
-    }
-
-    // Recover passages if a document database exists
-    // but its brain database is missing or empty.
-    if (passages.isEmpty && documents.isNotEmpty) {
-      for (final doc in documents) {
-        passages.addAll(makePassages(doc));
-      }
-      await saveAll();
-    }
-
-    // Load bundled TXT teaching resources.
-    if (documents.isEmpty) {
-      try {
-        final manifest = await rootBundle.loadString(
-          'AssetManifest.json',
-        );
-
-        final Map<String, dynamic> assets = jsonDecode(manifest);
-
-        for (final path in assets.keys.where(
-          (p) => p.startsWith('assets/books/') &&
-              p.toLowerCase().endsWith('.txt'),
-        )) {
-          try {
-            final text = await rootBundle.loadString(path);
-
-            if (text.trim().length >= 30) {
-              final doc = MTRDFDocument(
-                id: DateTime.now().microsecondsSinceEpoch.toString(),
-                name: path.split('/').last,
-                subject: 'General',
-                classLevel: 'General',
-                curriculum: 'General',
-                text: text,
-                importedAt: DateTime.now(),
-              );
-
-              documents.add(doc);
-              passages.addAll(makePassages(doc));
-            }
-          } catch (_) {}
-        }
-
-        if (documents.isNotEmpty) await saveAll();
-      } catch (_) {}
-    }
-
-    loaded = true;
+    await saveBrain();
   }
 
-  static Future<void> saveAll() async {
-    try {
-      final docs = await _documentsFile;
-      final brain = await _brainFile;
-      final legacy = await _legacyFile;
+  // ----------------------------------------------------------
+  // IMPORT DOCUMENTS
+  // ----------------------------------------------------------
 
-      await docs.writeAsString(jsonEncode(
-        documents.map((d) => d.toJson()).toList(),
-      ));
-
-      await brain.writeAsString(jsonEncode(
-        passages.map((p) => p.toJson()).toList(),
-      ));
-
-      await legacy.writeAsString(jsonEncode(
-        legacyPassages.map((p) => p.toJson()).toList(),
-      ));
-    } catch (_) {}
-  }
-
-  static Future<bool> importDocument({
+  static Future<bool> importFile({
     required String subject,
     required String classLevel,
     required String curriculum,
@@ -396,6 +400,7 @@ class BrainStore {
       if (result == null || result.files.isEmpty) return false;
 
       final picked = result.files.first;
+      lastPickedName = picked.name;
 
       final bytes = picked.bytes ??
           (picked.path != null
@@ -420,13 +425,13 @@ class BrainStore {
 
       if (extracted.trim().length < 30) return false;
 
-      final duplicate = documents.any(
+      final duplicate = _documents.any(
         (d) => d.name == picked.name && d.text == extracted,
       );
 
       if (duplicate) return false;
 
-      final doc = MTRDFDocument(
+      final doc = BrainDocument(
         id: DateTime.now().microsecondsSinceEpoch.toString(),
         name: picked.name,
         subject: subject,
@@ -436,12 +441,10 @@ class BrainStore {
         importedAt: DateTime.now(),
       );
 
-      documents.add(doc);
-      passages.addAll(makePassages(doc));
+      _documents.add(doc);
+      _chunks.addAll(makeChunks(doc));
 
-      lastImported = picked.name;
-
-      await saveAll();
+      await save();
 
       return true;
     } catch (_) {
@@ -449,9 +452,11 @@ class BrainStore {
     }
   }
 
-  // Import old brain.json without deleting or overwriting
-  // existing documents or passages.
-  static Future<int> importOldBrain() async {
+  // ----------------------------------------------------------
+  // IMPORT OLD BRAIN JSON
+  // ----------------------------------------------------------
+
+  static Future<int> importBrainJson() async {
     try {
       final result = await FilePicker.platform.pickFiles(
         type: FileType.custom,
@@ -478,183 +483,257 @@ class BrainStore {
 
       int added = 0;
 
+      final existing = _chunks.map((c) => c.text).toSet();
+
       for (final item in decoded.whereType<Map>()) {
-        final passage = BrainPassage.fromJson(
+        final chunk = BrainChunk.fromJson(
           Map<String, dynamic>.from(item),
         );
 
-        if (passage.text.trim().length < 30) continue;
+        if (chunk.text.trim().length < 35) continue;
 
-        final exists = legacyPassages.any(
-          (p) => p.text == passage.text,
-        );
+        if (existing.contains(chunk.text)) continue;
 
-        final existsInNewBrain = passages.any(
-          (p) => p.text == passage.text,
-        );
-
-        if (!exists && !existsInNewBrain) {
-          legacyPassages.add(passage);
-          added++;
-        }
+        _chunks.add(chunk);
+        existing.add(chunk.text);
+        added++;
       }
 
-      await saveAll();
+      await saveBrain();
+
       return added;
     } catch (_) {
       return 0;
     }
   }
 
+  // ----------------------------------------------------------
+  // DELETE DOCUMENT
+  // ----------------------------------------------------------
+
   static Future<void> deleteDocument(String id) async {
-    final selected = documents.where((d) => d.id == id).toList();
+    final matching = _documents.where((d) => d.id == id).toList();
 
-    documents.removeWhere((d) => d.id == id);
+    _documents.removeWhere((d) => d.id == id);
 
-    if (selected.isNotEmpty) {
-      final name = selected.first.name;
-      passages.removeWhere((p) => p.source == name);
+    if (matching.isNotEmpty) {
+      final name = matching.first.name;
+
+      _chunks.removeWhere((c) => c.docName == name);
     }
 
-    await saveAll();
+    await save();
   }
 
-  static Future<void> toggleSaved(String id) async {
-    final index = documents.indexWhere((d) => d.id == id);
+  // ----------------------------------------------------------
+  // SEARCH ENGINE
+  // ----------------------------------------------------------
 
-    if (index < 0) return;
+  static const Set<String> stopWords = {
+    'what', 'when', 'where', 'which', 'who', 'why', 'how',
+    'define', 'explain', 'describe', 'discuss', 'outline',
+    'state', 'give', 'mention', 'identify', 'examine',
+    'assess', 'evaluate', 'the', 'and', 'for', 'with',
+    'from', 'that', 'this', 'are', 'was', 'were', 'is',
+    'of', 'in', 'to', 'a', 'an', 'on', 'by', 'it', 'its',
+    'between', 'importance', 'causes', 'effects', 'ways',
+    'measures', 'control', 'controlling', 'account',
+    'contribution', 'positive', 'negative', 'following',
+    'above', 'below', 'describe', 'briefly',
+  };
 
-    documents[index].saved = !documents[index].saved;
-
-    await saveAll();
+  static List<String> keywords(String question) {
+    return question
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9\s]'), ' ')
+        .split(RegExp(r'\s+'))
+        .where(
+          (word) => word.length >= 3 && !stopWords.contains(word),
+        )
+        .toSet()
+        .toList();
   }
 
-  static Future<void> renameDocument(
-    String id,
-    String newName,
-  ) async {
-    final index = documents.indexWhere((d) => d.id == id);
+  static List<SearchPassage> search(
+    String question, {
+    String subject = 'All',
+    String classLevel = 'All',
+    String curriculum = 'All',
+    int limit = 8,
+  }) {
+    final words = keywords(question);
 
-    if (index < 0 || newName.trim().isEmpty) return;
+    if (words.isEmpty) return [];
 
-    final oldName = documents[index].name;
-    documents[index].name = newName.trim();
+    final query = question.toLowerCase().trim();
 
-    for (int i = 0; i < passages.length; i++) {
-      if (passages[i].source == oldName) {
-        final p = passages[i];
-        passages[i] = BrainPassage(
-          text: p.text,
-          source: newName.trim(),
-          subject: p.subject,
-          classLevel: p.classLevel,
-          curriculum: p.curriculum,
+    final candidates = <SearchPassage>[];
+
+    for (final chunk in _chunks) {
+      if (subject != 'All' && chunk.subject != subject) continue;
+
+      if (classLevel != 'All' && chunk.classLevel != classLevel) continue;
+
+      if (curriculum != 'All' &&
+          chunk.curriculum != curriculum) continue;
+
+      final lower = chunk.text.toLowerCase();
+
+      int score = 0;
+
+      for (final word in words) {
+        final matches = RegExp(
+          '\\b${RegExp.escape(word)}\\b',
+        ).allMatches(lower).length;
+
+        if (matches > 0) {
+          score += 4 + (matches > 3 ? 3 : matches);
+        }
+      }
+
+      if (lower.contains(query)) score += 10;
+
+      if (score > 0) {
+        candidates.add(
+          SearchPassage(
+            documentName: chunk.docName,
+            subject: chunk.subject,
+            classLevel: chunk.classLevel,
+            text: chunk.text,
+            score: score,
+          ),
         );
       }
     }
 
-    await saveAll();
-  }
+    // Search document text too if no chunk results exist.
+    if (candidates.isEmpty) {
+      for (final doc in _documents) {
+        if (subject != 'All' && doc.subject != subject) continue;
+        if (classLevel != 'All' && doc.classLevel != classLevel) continue;
+        if (curriculum != 'All' && doc.curriculum != curriculum) continue;
 
-  // Improved keyword search with phrase matching and
-  // a small relevance bonus for matching titles.
-  static List<SearchResult> search(
-    String question, {
-    String subject = 'All',
-    String classLevel = 'All',
-    int limit = 8,
-  }) {
-    final normalized = question.toLowerCase().trim();
+        final paragraphs = doc.text
+            .split(RegExp(r'\n+|(?<=[.!?])\s+'))
+            .map((p) => p.trim())
+            .where((p) => p.length >= 25);
 
-    const stopWords = {
-      'what', 'when', 'where', 'which', 'who', 'why', 'how',
-      'define', 'explain', 'describe', 'discuss', 'outline',
-      'state', 'give', 'mention', 'the', 'and', 'for', 'with',
-      'from', 'that', 'this', 'are', 'was', 'were', 'is',
-      'of', 'in', 'to', 'a', 'an', 'on', 'by', 'it', 'its',
-      'importance', 'causes', 'effects', 'ways', 'measures',
-      'control', 'controlling', 'strategies', 'account',
-      'write', 'about', 'list', 'show',
-    };
+        for (final paragraph in paragraphs) {
+          final lower = paragraph.toLowerCase();
 
-    final words = normalized
-        .split(RegExp(r'[^a-z0-9]+'))
-        .where((w) => w.length >= 3 && !stopWords.contains(w))
-        .toSet()
-        .toList();
+          int score = 0;
 
-    if (words.isEmpty) return [];
+          for (final word in words) {
+            if (RegExp(
+              '\\b${RegExp.escape(word)}\\b',
+            ).hasMatch(lower)) {
+              score += 4;
+            }
+          }
 
-    final all = [...passages, ...legacyPassages];
-    final results = <SearchResult>[];
-
-    for (final p in all) {
-      if (subject != 'All' && p.subject != subject) continue;
-      if (classLevel != 'All' && p.classLevel != classLevel) continue;
-
-      final text = p.text.toLowerCase();
-      int score = 0;
-
-      for (final word in words) {
-        if (text.contains(word)) score += 4;
-      }
-
-      if (text.contains(normalized)) score += 10;
-
-      if (p.source.toLowerCase().contains(normalized)) {
-        score += 3;
-      }
-
-      if (score > 0) {
-        results.add(SearchResult(
-          text: p.text,
-          source: p.source,
-          subject: p.subject,
-          score: score,
-        ));
+          if (score > 0) {
+            candidates.add(
+              SearchPassage(
+                documentName: doc.name,
+                subject: doc.subject,
+                classLevel: doc.classLevel,
+                text: paragraph,
+                score: score,
+              ),
+            );
+          }
+        }
       }
     }
 
-    results.sort((a, b) => b.score.compareTo(a.score));
+    candidates.sort((a, b) => b.score.compareTo(a.score));
 
     // Remove duplicate passages.
-    final unique = <SearchResult>[];
     final seen = <String>{};
+    final unique = <SearchPassage>[];
 
-    for (final result in results) {
-      final key = result.text.toLowerCase().trim();
+    for (final item in candidates) {
+      final key = item.text.toLowerCase().trim();
 
-      if (seen.add(key)) unique.add(result);
+      if (seen.add(key)) unique.add(item);
+
       if (unique.length >= limit) break;
     }
 
     return unique;
   }
 
-  static String buildAnswer(
+  // ----------------------------------------------------------
+  // SOURCE-BASED ANSWER ORGANIZER
+  // ----------------------------------------------------------
+
+  static String buildDirectAnswer(
     String question,
-    List<SearchResult> results,
+    List<SearchPassage> results,
   ) {
     if (results.isEmpty) {
       return '''
 MTRDF - 2026 AI
+SOURCE-BASED RESEARCH RESPONSE
 
-No sufficiently relevant passage was found in your current library for:
+Question: $question
 
-"$question"
+No sufficiently relevant information was found in the selected library.
 
-Your library currently contains:
-Documents: $documentCount
-Brain passages: $chunkCount
+Recommended action:
+1. Check your spelling and wording.
+2. Check your subject, class and curriculum filters.
+3. Upload the textbook or notes containing this topic.
 
-Suggestions:
-1. Check the spelling of your topic.
-2. Upload the relevant Geography or History textbook.
-3. Try a more specific keyword or phrase.
+The system has not invented an answer.
 
-Note: No textbook-based answer can be verified when relevant source material is unavailable.
+Library: $documentCount documents
+Brain: $chunkCount passages
 ''';
     }
+
+    final words = keywords(question);
+
+    final sentenceSet = <String>{};
+    final relevantSentences = <String>[];
+
+    for (final passage in results) {
+      final sentences = passage.text.split(
+        RegExp(r'(?<=[.!?])\s+|\n+'),
+      );
+
+      for (final sentence in sentences) {
+        final clean = sentence.trim().replaceAll(
+          RegExp(r'\s+'),
+          ' ',
+        );
+
+        if (clean.length < 25 || clean.length > 450) continue;
+
+        final lower = clean.toLowerCase();
+
+        final matchingWords = words.where(
+          (word) => RegExp(
+            '\\b${RegExp.escape(word)}\\b',
+          ).hasMatch(lower),
+        ).length;
+
+        // Avoid displaying unrelated sentences from a matching chunk.
+        if (matchingWords == 0) continue;
+
+        final key = lower;
+
+        if (sentenceSet.add(key)) {
+          relevantSentences.add(clean);
+        }
+      }
+    }
+
+    if (relevantSentences.isEmpty) {
+      return 'Relevant passages were found, but no complete sentence could be extracted. Please inspect the source document.';
+    }
+
+    final isDefinition = question.toLowerCase().contains('define');
 
     final output = StringBuffer();
 
@@ -663,75 +742,80 @@ Note: No textbook-based answer can be verified when relevant source material is 
     output.writeln('');
     output.writeln('Question: $question');
     output.writeln('');
-    output.writeln('Relevant information retrieved from your library:');
-    output.writeln('');
 
-    final seenSentences = <String>{};
-    final sentences = <String>[];
-
-    for (final result in results) {
-      final parts = result.text.split(
-        RegExp(r'(?<=[.!?])\s+'),
+    if (isDefinition) {
+      final definition = relevantSentences.firstWhere(
+        (s) => RegExp(
+          r'\b(is defined as|refers to|is the process|is a process|means)\b',
+          caseSensitive: false,
+        ).hasMatch(s),
+        orElse: () => '',
       );
 
-      for (final part in parts) {
-        final sentence = part.trim().replaceAll(
-          RegExp(r'\s+'),
-          ' ',
+      output.writeln('CK - CONTENT KNOWLEDGE');
+
+      if (definition.isNotEmpty) {
+        output.writeln(definition);
+      } else {
+        output.writeln(
+          'The retrieved source does not provide a clearly worded definition. The following statements contain related information:',
         );
-
-        if (sentence.length < 25 || sentence.length > 450) {
-          continue;
-        }
-
-        final key = sentence.toLowerCase();
-
-        if (seenSentences.add(key)) {
-          sentences.add(sentence);
-        }
       }
 
-      if (sentences.length >= 12) break;
-    }
+      output.writeln('');
+      output.writeln('CU - CONCEPTUAL UNDERSTANDING');
 
-    if (sentences.isEmpty) {
-      output.writeln(results.first.text);
+      for (final sentence in relevantSentences) {
+        if (sentence == definition) continue;
+        output.writeln('• $sentence');
+      }
+
+      output.writeln('');
+      output.writeln('AP - APPLICATION');
+
+      output.writeln(
+        'Use a relevant geographical example from the textbook or a verified local case to demonstrate the concept. The retrieved passages should be checked for a specific example before one is attributed to the source.',
+      );
     } else {
-      for (int i = 0; i < sentences.length && i < 10; i++) {
-        output.writeln('${i + 1}. ${sentences[i]}');
+      output.writeln('RELEVANT INFORMATION RETRIEVED');
+
+      for (int i = 0; i < relevantSentences.length; i++) {
         output.writeln('');
+        output.writeln('${i + 1}. ${relevantSentences[i]}');
       }
+
+      output.writeln('');
+      output.writeln('MTRDF ANSWER ORGANIZATION GUIDE');
+      output.writeln('');
+      output.writeln('CK - Content Knowledge:');
+      output.writeln('Identify the correct geographical or historical concept.');
+      output.writeln('');
+      output.writeln('CU - Conceptual Understanding:');
+      output.writeln('Explain how and why the concept occurs, using the retrieved evidence.');
+      output.writeln('');
+      output.writeln('AP - Application:');
+      output.writeln('Apply the explanation to an appropriate example, location or practical situation. Verify the example against your source.');
     }
 
-    output.writeln('MTRDF ANSWER ORGANIZATION GUIDE');
-    output.writeln('');
-    output.writeln('CK - Content Knowledge:');
-    output.writeln('Identify the relevant geographical or historical concept.');
-    output.writeln('');
-    output.writeln('CU - Conceptual Understanding:');
-    output.writeln('Explain the retrieved information and its meaning.');
-    output.writeln('');
-    output.writeln('AP - Application:');
-    output.writeln('Apply the concept using a relevant example or evidence from the source.');
     output.writeln('');
     output.writeln('SOURCE REFERENCES');
 
-    final sources = results.map((r) => r.source).toSet();
+    final sourceNames = results.map((r) => r.documentName).toSet();
 
-    for (final source in sources) {
-      output.writeln('• $source');
+    for (final name in sourceNames) {
+      output.writeln('• $name');
     }
 
     output.writeln('');
-    output.writeln('Retrieved from the offline MTRDF knowledge library.');
-    output.writeln('The CK/CU/AP guide is a response structure, not independently generated textbook evidence.');
+    output.writeln('Library: $documentCount documents');
+    output.writeln('Brain: $chunkCount passages');
 
     return output.toString();
   }
 }
 
 // ============================================================
-// APPLICATION THEME
+// APPLICATION
 // ============================================================
 
 class MTRDFApp extends StatelessWidget {
@@ -751,13 +835,13 @@ class MTRDFApp extends StatelessWidget {
           foregroundColor: Colors.white,
           centerTitle: false,
         ),
-        cardTheme: CardTheme(
-  elevation: 1,
-  color: const Color(0xFFF5F5FB),
-  shape: RoundedRectangleBorder(
-    borderRadius: BorderRadius.circular(16),
-  ),
-),
+        cardTheme: CardThemeData(
+          color: const Color(0xFFF4F3FA),
+          elevation: 1,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+          ),
+        ),
         inputDecorationTheme: const InputDecorationTheme(
           filled: true,
           fillColor: Colors.white,
@@ -770,7 +854,7 @@ class MTRDFApp extends StatelessWidget {
 }
 
 // ============================================================
-// LOGIN SCREEN
+// LOGIN
 // ============================================================
 
 class LoginScreen extends StatefulWidget {
@@ -787,29 +871,27 @@ class _LoginScreenState extends State<LoginScreen> {
   String error = '';
 
   void login() {
-    final e = email.text.trim();
-    final p = password.text;
+    final user = email.text.trim();
+    final pass = password.text;
 
-    if (e.isEmpty || p.isEmpty) {
-      setState(() => error = 'Please enter your email and password.');
+    if (user.isEmpty || pass.isEmpty) {
+      setState(() => error = 'Enter your username and password.');
       return;
     }
 
-    if (!e.contains('@') || !e.contains('.')) {
+    if (!user.contains('@') || !user.contains('.')) {
       setState(() => error = 'Enter a valid email address.');
       return;
     }
 
-    if (p.length < 4) {
+    if (pass.length < 4) {
       setState(() => error = 'Password must contain at least 4 characters.');
       return;
     }
 
     Navigator.pushReplacement(
       context,
-      MaterialPageRoute(
-        builder: (_) => const TeacherHome(),
-      ),
+      MaterialPageRoute(builder: (_) => const TeacherHome()),
     );
   }
 
@@ -831,9 +913,9 @@ class _LoginScreenState extends State<LoginScreen> {
               constraints: const BoxConstraints(maxWidth: 480),
               child: Column(
                 children: [
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 35),
                   const CircleAvatar(
-                    radius: 58,
+                    radius: 55,
                     backgroundColor: brandBlue,
                     child: Text(
                       'MTRDF',
@@ -848,38 +930,38 @@ class _LoginScreenState extends State<LoginScreen> {
                   const Text(
                     'Research and Development Foundation',
                     textAlign: TextAlign.center,
-                    style: TextStyle(color: Colors.grey, fontSize: 16),
+                    style: TextStyle(fontSize: 16, color: Colors.black54),
                   ),
                   const SizedBox(height: 8),
                   const Text(
                     'MTRDF - 2026 AI',
                     style: TextStyle(
-                      color: brandBlue,
                       fontSize: 29,
                       fontWeight: FontWeight.bold,
+                      color: brandBlue,
                     ),
                   ),
                   const Text(
                     'EDUCATIONAL RESEARCH ASSISTANT',
+                    textAlign: TextAlign.center,
                     style: TextStyle(
                       color: Colors.orange,
                       fontWeight: FontWeight.bold,
-                      letterSpacing: 1.1,
                     ),
                   ),
                   const SizedBox(height: 12),
                   const Text(
-                    'Ugandan secondary school teachers\nGeography • History • Other subjects',
+                    'Ugandan secondary school teachers - Geography - History - Other subjects',
                     textAlign: TextAlign.center,
-                    style: TextStyle(color: Colors.grey, fontSize: 16),
+                    style: TextStyle(color: Colors.black54),
                   ),
                   const SizedBox(height: 30),
                   TextField(
                     controller: email,
                     keyboardType: TextInputType.emailAddress,
                     decoration: const InputDecoration(
-                      prefixIcon: Icon(Icons.person_outline),
                       labelText: 'Email / Username',
+                      prefixIcon: Icon(Icons.person_outline),
                     ),
                   ),
                   const SizedBox(height: 14),
@@ -888,8 +970,8 @@ class _LoginScreenState extends State<LoginScreen> {
                     obscureText: true,
                     onSubmitted: (_) => login(),
                     decoration: const InputDecoration(
-                      prefixIcon: Icon(Icons.lock_outline),
                       labelText: 'Password',
+                      prefixIcon: Icon(Icons.lock_outline),
                     ),
                   ),
                   if (error.isNotEmpty)
@@ -903,26 +985,23 @@ class _LoginScreenState extends State<LoginScreen> {
                   const SizedBox(height: 18),
                   SizedBox(
                     width: double.infinity,
-                    height: 54,
+                    height: 55,
                     child: FilledButton(
                       onPressed: login,
-                      child: const Text(
-                        'CONTINUE',
-                        style: TextStyle(fontSize: 17),
-                      ),
+                      child: const Text('CONTINUE'),
                     ),
                   ),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 15),
                   const Text(
                     'Demo access: any valid email and password of 4+ characters.',
                     textAlign: TextAlign.center,
-                    style: TextStyle(color: Colors.grey, fontSize: 12),
+                    style: TextStyle(color: Colors.black54),
                   ),
                   const SizedBox(height: 8),
                   const Text(
                     'Demo login only. Secure authentication is required before public release.',
                     textAlign: TextAlign.center,
-                    style: TextStyle(color: Colors.deepOrange, fontSize: 11),
+                    style: TextStyle(color: Colors.deepOrange, fontSize: 12),
                   ),
                 ],
               ),
@@ -935,17 +1014,12 @@ class _LoginScreenState extends State<LoginScreen> {
 }
 
 // ============================================================
-// TEACHER DASHBOARD
+// HOME DASHBOARD
 // ============================================================
 
-class TeacherHome extends StatefulWidget {
+class TeacherHome extends StatelessWidget {
   const TeacherHome({super.key});
 
-  @override
-  State<TeacherHome> createState() => _TeacherHomeState();
-}
-
-class _TeacherHomeState extends State<TeacherHome> {
   Widget homeCard(
     BuildContext context,
     IconData icon,
@@ -957,38 +1031,31 @@ class _TeacherHomeState extends State<TeacherHome> {
     return Card(
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: () async {
-          await Navigator.push(
-            context,
-            MaterialPageRoute(builder: (_) => page),
-          );
-          if (mounted) setState(() {});
-        },
+        onTap: () => Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => page),
+        ),
         child: Padding(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(15),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               CircleAvatar(
                 backgroundColor: color,
-                radius: 25,
-                child: Icon(icon, color: Colors.white, size: 27),
+                child: Icon(icon, color: Colors.white),
               ),
               const Spacer(),
               Text(
                 title,
                 style: const TextStyle(
-                  fontSize: 17,
                   fontWeight: FontWeight.bold,
+                  fontSize: 17,
                 ),
               ),
               const SizedBox(height: 5),
               Text(
                 subtitle,
-                style: const TextStyle(
-                  color: Colors.black54,
-                  fontSize: 13,
-                ),
+                style: const TextStyle(color: Colors.black54, fontSize: 12),
               ),
             ],
           ),
@@ -1004,72 +1071,94 @@ class _TeacherHomeState extends State<TeacherHome> {
         title: const Text('Jambo, Teacher'),
         actions: [
           IconButton(
-            icon: const Icon(Icons.info_outline),
             onPressed: () {
               showAboutDialog(
                 context: context,
                 applicationName: 'MTRDF - 2026 AI',
                 applicationVersion: appVersion,
                 children: const [
-                  Text('Educational Research and Development Assistant.'),
-                  Text('Offline academic document retrieval.'),
+                  Text('Academic research and teaching assistant.'),
+                  Text('Offline document retrieval and source-based answers.'),
                 ],
               );
             },
+            icon: const Icon(Icons.info_outline),
           ),
         ],
       ),
-      body: GridView.count(
-        padding: const EdgeInsets.all(16),
-        crossAxisCount: 2,
-        crossAxisSpacing: 14,
-        mainAxisSpacing: 14,
-        childAspectRatio: 0.96,
-        children: [
-          homeCard(
-            context, Icons.upload_file, Colors.blue,
-            'Smart Upload', 'Import PDF, DOCX and TXT',
-            const UploadScreen(),
-          ),
-          homeCard(
-            context, Icons.folder_open, Colors.green,
-            'My Organized Library',
-            '${BrainStore.documentCount} saved documents',
-            const LibraryScreen(),
-          ),
-          homeCard(
-            context, Icons.bookmark, Colors.orange,
-            'Saved Resources', 'Browse saved materials',
-            const SavedScreen(),
-          ),
-          homeCard(
-            context, Icons.auto_awesome, Colors.purple,
-            'AI Studio', 'Summaries and study questions',
-            const AIStudioScreen(),
-          ),
-          homeCard(
-            context, Icons.search, Colors.red,
-            'AI Research', 'Search your own books offline',
-            const AIResearchScreen(),
-          ),
-          homeCard(
-            context, Icons.school, Colors.teal,
-            'Mwalimu Guide', 'Teaching support and guidance',
-            const GuideScreen(),
-          ),
-          homeCard(
-            context, Icons.assessment, Colors.indigo,
-            'Performance Tracker', 'Marks and learner progress',
-            const PerformanceScreen(),
-          ),
-        ],
+      body: Padding(
+        padding: const EdgeInsets.all(12),
+        child: GridView.count(
+          crossAxisCount: 2,
+          childAspectRatio: 1.05,
+          crossAxisSpacing: 12,
+          mainAxisSpacing: 12,
+          children: [
+            homeCard(
+              context,
+              Icons.upload_file,
+              Colors.blue,
+              'Smart Upload',
+              'Import PDF, DOCX and TXT',
+              const UploadScreen(),
+            ),
+            homeCard(
+              context,
+              Icons.folder_open,
+              Colors.green,
+              'My Organized Library',
+              '${BrainSearch.documentCount} saved documents',
+              const LibraryScreen(),
+            ),
+            homeCard(
+              context,
+              Icons.bookmark,
+              Colors.orange,
+              'Saved Resources',
+              'Browse your study library',
+              const LibraryScreen(),
+            ),
+            homeCard(
+              context,
+              Icons.auto_awesome,
+              Colors.purple,
+              'AI Studio',
+              'Revision notes and study questions',
+              const AIResearchScreen(title: 'AI Studio'),
+            ),
+            homeCard(
+              context,
+              Icons.search,
+              Colors.red,
+              'AI Research',
+              'Search your own books offline',
+              const AIResearchScreen(title: 'AI Research Studio'),
+            ),
+            homeCard(
+              context,
+              Icons.school,
+              Colors.teal,
+              'Mwalimu Guide',
+              'Teaching support and guidance',
+              const GuideScreen(),
+            ),
+            homeCard(
+              context,
+              Icons.assessment,
+              Colors.indigo,
+              'Performance Tracker',
+              'Assessment planning',
+              const PerformanceScreen(),
+            ),
+          ],
+        ),
       ),
     );
   }
 }
 
 // ============================================================
-// SMART UPLOAD CENTER
+// SMART UPLOAD
 // ============================================================
 
 class UploadScreen extends StatefulWidget {
@@ -1083,16 +1172,19 @@ class _UploadScreenState extends State<UploadScreen> {
   String classLevel = 'S3';
   String subject = 'Geography';
   String curriculum = 'UNEB';
-  String status = 'Select a document to add it to your offline library.';
-  bool loading = false;
 
-  Future<void> upload() async {
+  String status =
+      'Select a document to add it to your offline library and research brain.';
+
+  bool importing = false;
+
+  Future<void> importDocument() async {
     setState(() {
-      loading = true;
-      status = 'Extracting and organizing your document...';
+      importing = true;
+      status = 'Selecting and extracting your document...';
     });
 
-    final success = await BrainStore.importDocument(
+    final success = await BrainSearch.importFile(
       subject: subject,
       classLevel: classLevel,
       curriculum: curriculum,
@@ -1101,57 +1193,59 @@ class _UploadScreenState extends State<UploadScreen> {
     if (!mounted) return;
 
     setState(() {
-      loading = false;
+      importing = false;
+
       status = success
           ? '''
-Successfully imported: ${BrainStore.lastImported}
+Successfully imported: ${BrainSearch.lastPickedName}
 
-Document saved.
-Library: ${BrainStore.documentCount} documents
-Characters: ${BrainStore.totalCharacters}
-Brain: ${BrainStore.chunkCount} passages
+Document saved successfully.
+Library: ${BrainSearch.documentCount} documents.
+Brain: ${BrainSearch.chunkCount} passages.
 '''
-          : 'No document imported. Check the file format and whether it contains extractable text.';
+          : 'No document was imported. Check the format, readability or duplicate status.';
     });
   }
 
-  Future<void> importLegacy() async {
+  Future<void> importBrain() async {
     setState(() {
-      loading = true;
-      status = 'Recovering old brain data...';
+      importing = true;
+      status = 'Recovering old brain.json passages...';
     });
 
-    final count = await BrainStore.importOldBrain();
+    final added = await BrainSearch.importBrainJson();
 
     if (!mounted) return;
 
     setState(() {
-      loading = false;
-      status = count > 0
-          ? 'Recovered $count passages. Existing documents were preserved.\nBrain: ${BrainStore.chunkCount} passages.'
-          : 'No new passages imported. Check your old brain.json file.';
+      importing = false;
+
+      status = '''
+Recovery completed.
+
+New passages recovered: $added
+Existing documents preserved: ${BrainSearch.documentCount}
+Total brain passages: ${BrainSearch.chunkCount}
+''';
     });
   }
 
   Widget dropdown(
     String label,
     String value,
-    List<String> options,
-    ValueChanged<String?> changed,
+    List<String> values,
+    ValueChanged<String?> onChanged,
   ) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 13),
-      child: DropdownButtonFormField<String>(
-        value: value,
-        decoration: InputDecoration(
-          labelText: label,
-          border: const OutlineInputBorder(),
-        ),
-        items: options.map(
-          (v) => DropdownMenuItem(value: v, child: Text(v)),
-        ).toList(),
-        onChanged: loading ? null : changed,
+    return DropdownButtonFormField<String>(
+      value: value,
+      decoration: InputDecoration(
+        labelText: label,
+        border: const OutlineInputBorder(),
       ),
+      items: values
+          .map((v) => DropdownMenuItem(value: v, child: Text(v)))
+          .toList(),
+      onChanged: importing ? null : onChanged,
     );
   }
 
@@ -1160,18 +1254,18 @@ Brain: ${BrainStore.chunkCount} passages
     return Scaffold(
       appBar: AppBar(title: const Text('Smart Upload Center')),
       body: ListView(
-        padding: const EdgeInsets.all(18),
+        padding: const EdgeInsets.all(16),
         children: [
           Card(
             child: Padding(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.all(18),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text(
                     'Organize this document',
                     style: TextStyle(
-                      fontSize: 19,
+                      fontSize: 20,
                       fontWeight: FontWeight.bold,
                     ),
                   ),
@@ -1179,64 +1273,76 @@ Brain: ${BrainStore.chunkCount} passages
                   dropdown(
                     'Class level',
                     classLevel,
-                    ['S1','S2','S3','S4','S5','S6','General'],
+                    ['S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'General'],
                     (v) => setState(() => classLevel = v!),
                   ),
+                  const SizedBox(height: 14),
                   dropdown(
                     'Subject',
                     subject,
                     [
-                      'Geography','History','CRE','IRE',
-                      'Biology','Chemistry','Physics',
-                      'English','Mathematics','General',
+                      'Geography',
+                      'History',
+                      'CRE',
+                      'IRE',
+                      'Biology',
+                      'Chemistry',
+                      'Physics',
+                      'English',
+                      'Mathematics',
+                      'General',
                     ],
                     (v) => setState(() => subject = v!),
                   ),
+                  const SizedBox(height: 14),
                   dropdown(
                     'Curriculum / examination',
                     curriculum,
-                    ['CBC','UNEB','UACE','General'],
+                    ['CBC', 'UNEB', 'UACE', 'General'],
                     (v) => setState(() => curriculum = v!),
                   ),
                 ],
               ),
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 15),
           SizedBox(
-            height: 54,
+            height: 58,
             child: FilledButton.icon(
-              onPressed: loading ? null : upload,
+              onPressed: importing ? null : importDocument,
               icon: const Icon(Icons.file_open),
               label: Text(
-                loading ? 'PROCESSING...' : 'SELECT PDF / DOCX / TXT',
+                importing ? 'IMPORTING...' : 'SELECT PDF / DOCX / TXT',
               ),
             ),
           ),
           const SizedBox(height: 10),
           OutlinedButton.icon(
-            onPressed: loading ? null : importLegacy,
+            onPressed: importing ? null : importBrain,
             icon: const Icon(Icons.psychology),
             label: const Text('IMPORT OLD brain.json'),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 15),
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
               color: Colors.blue.shade50,
               borderRadius: BorderRadius.circular(14),
             ),
-            child: Text(status),
+            child: Text(
+              status,
+              style: const TextStyle(fontSize: 15),
+            ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 15),
           Card(
             child: ListTile(
               leading: const Icon(Icons.folder, color: brandBlue),
               title: const Text('My Organized Library'),
               subtitle: Text(
-                '${BrainStore.documentCount} documents • '
-                '${BrainStore.totalCharacters} characters • '
-                '${BrainStore.chunkCount} passages',
+                '${BrainSearch.documentCount} documents • '
+                '${BrainSearch.totalCharacters} characters • '
+                '${BrainSearch.chunkCount} passages',
               ),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => Navigator.push(
@@ -1254,396 +1360,158 @@ Brain: ${BrainStore.chunkCount} passages
 }
 
 // ============================================================
-// ORGANIZED LIBRARY
+// AI STUDIO AND AI RESEARCH
 // ============================================================
 
-class LibraryScreen extends StatefulWidget {
-  const LibraryScreen({super.key});
+class AIResearchScreen extends StatefulWidget {
+  final String title;
+
+  const AIResearchScreen({super.key, required this.title});
 
   @override
-  State<LibraryScreen> createState() => _LibraryScreenState();
+  State<AIResearchScreen> createState() => _AIResearchScreenState();
 }
 
-class _LibraryScreenState extends State<LibraryScreen> {
-  String filter = 'All';
+class _AIResearchScreenState extends State<AIResearchScreen> {
+  final searchController = TextEditingController();
 
-  @override
-  Widget build(BuildContext context) {
-    final docs = BrainStore.documents.where(
-      (d) => filter == 'All' || d.subject == filter,
-    ).toList();
-
-    return Scaffold(
-      appBar: AppBar(title: const Text('My Organized Library')),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.all(12),
-            child: DropdownButtonFormField<String>(
-              value: filter,
-              decoration: const InputDecoration(
-                labelText: 'Filter by subject',
-              ),
-              items: [
-                'All',
-                'Geography',
-                'History',
-                'CRE',
-                'IRE',
-                'Biology',
-                'Chemistry',
-                'Physics',
-                'English',
-                'Mathematics',
-                'General',
-              ].map(
-                (v) => DropdownMenuItem(value: v, child: Text(v)),
-              ).toList(),
-              onChanged: (v) => setState(() => filter = v ?? 'All'),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14),
-            child: Text(
-              '${BrainStore.documentCount} documents • '
-              '${BrainStore.totalCharacters} characters • '
-              '${BrainStore.chunkCount} passages',
-              style: const TextStyle(color: Colors.black54),
-            ),
-          ),
-          Expanded(
-            child: docs.isEmpty
-                ? const Center(
-                    child: Text(
-                      'No documents found.\nUse Smart Upload to import resources.',
-                      textAlign: TextAlign.center,
-                    ),
-                  )
-                : ListView.builder(
-                    padding: const EdgeInsets.all(12),
-                    itemCount: docs.length,
-                    itemBuilder: (context, i) {
-                      final d = docs[i];
-
-                      return Card(
-                        child: ListTile(
-                          leading: const Icon(
-                            Icons.description,
-                            color: brandBlue,
-                          ),
-                          title: Text(
-                            d.name,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          subtitle: Text(
-                            '${d.subject} • ${d.classLevel} • ${d.curriculum}\n'
-                            '${d.text.length} characters',
-                          ),
-                          isThreeLine: true,
-                          trailing: PopupMenuButton<String>(
-                            onSelected: (v) async {
-                              if (v == 'save') {
-                                await BrainStore.toggleSaved(d.id);
-                              } else if (v == 'rename') {
-                                final controller = TextEditingController(
-                                  text: d.name,
-                                );
-
-                                final name = await showDialog<String>(
-                                  context: context,
-                                  builder: (ctx) => AlertDialog(
-                                    title: const Text('Rename document'),
-                                    content: TextField(
-                                      controller: controller,
-                                      decoration: const InputDecoration(
-                                        labelText: 'Document name',
-                                      ),
-                                    ),
-                                    actions: [
-                                      TextButton(
-                                        onPressed: () =>
-                                            Navigator.pop(ctx),
-                                        child: const Text('Cancel'),
-                                      ),
-                                      FilledButton(
-                                        onPressed: () => Navigator.pop(
-                                          ctx,
-                                          controller.text,
-                                        ),
-                                        child: const Text('Save'),
-                                      ),
-                                    ],
-                                  ),
-                                );
-
-                                if (name != null) {
-                                  await BrainStore.renameDocument(
-                                    d.id,
-                                    name,
-                                  );
-                                }
-                              } else if (v == 'delete') {
-                                final confirmed =
-                                    await showDialog<bool>(
-                                  context: context,
-                                  builder: (ctx) => AlertDialog(
-                                    title: const Text('Delete document?'),
-                                    content: Text(
-                                      'Delete ${d.name} and its indexed passages?',
-                                    ),
-                                    actions: [
-                                      TextButton(
-                                        onPressed: () =>
-                                            Navigator.pop(ctx, false),
-                                        child: const Text('Cancel'),
-                                      ),
-                                      FilledButton(
-                                        onPressed: () =>
-                                            Navigator.pop(ctx, true),
-                                        child: const Text('Delete'),
-                                      ),
-                                    ],
-                                  ),
-                                );
-
-                                if (confirmed == true) {
-                                  await BrainStore.deleteDocument(d.id);
-                                }
-                              }
-
-                              if (mounted) setState(() {});
-                            },
-                            itemBuilder: (_) => [
-                              PopupMenuItem(
-                                value: 'save',
-                                child: Text(
-                                  d.saved ? 'Remove from saved' : 'Save resource',
-                                ),
-                              ),
-                              const PopupMenuItem(
-                                value: 'rename',
-                                child: Text('Rename'),
-                              ),
-                              const PopupMenuItem(
-                                value: 'delete',
-                                child: Text('Delete'),
-                              ),
-                            ],
-                          ),
-                          onTap: () => Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) => DocumentView(document: d),
-                            ),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-          ),
-        ],
+  void openQuestion(String title, String prompt) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => AskScreen(
+          title: title,
+          hint: prompt,
+        ),
       ),
     );
   }
-}
 
-// ============================================================
-// DOCUMENT READER
-// ============================================================
-
-class DocumentView extends StatelessWidget {
-  final MTRDFDocument document;
-
-  const DocumentView({super.key, required this.document});
+  @override
+  void dispose() {
+    searchController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          document.name,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.bookmark_add_outlined),
-            onPressed: () async {
-              await BrainStore.toggleSaved(document.id);
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Saved status updated')),
-              );
+      appBar: AppBar(title: Text(widget.title)),
+      body: ListView(
+        padding: const EdgeInsets.all(15),
+        children: [
+          TextField(
+            controller: searchController,
+            textInputAction: TextInputAction.search,
+            decoration: InputDecoration(
+              prefixIcon: const Icon(Icons.search),
+              hintText: 'Enter your research question...',
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(20),
+              ),
+            ),
+            onSubmitted: (value) {
+              if (value.trim().isNotEmpty) {
+                openQuestion('AI Research', value.trim());
+              }
             },
           ),
-        ],
-      ),
-      body: SelectionArea(
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            Text(
-              document.name,
-              style: const TextStyle(
-                fontSize: 21,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              '${document.subject} • ${document.classLevel} • ${document.curriculum}',
-              style: const TextStyle(color: Colors.black54),
-            ),
-            const Divider(height: 25),
-            Text(
-              document.text,
-              style: const TextStyle(fontSize: 16, height: 1.6),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-// ============================================================
-// SAVED RESOURCES
-// ============================================================
-
-class SavedScreen extends StatefulWidget {
-  const SavedScreen({super.key});
-
-  @override
-  State<SavedScreen> createState() => _SavedScreenState();
-}
-
-class _SavedScreenState extends State<SavedScreen> {
-  @override
-  Widget build(BuildContext context) {
-    final saved = BrainStore.documents.where((d) => d.saved).toList();
-
-    return Scaffold(
-      appBar: AppBar(title: const Text('My Saved Resources')),
-      body: saved.isEmpty
-          ? const Center(
-              child: Text(
-                'No saved resources yet.\nSave documents from your Organized Library.',
-                textAlign: TextAlign.center,
-              ),
-            )
-          : ListView.builder(
-              padding: const EdgeInsets.all(12),
-              itemCount: saved.length,
-              itemBuilder: (context, i) {
-                final d = saved[i];
-
-                return Card(
-                  child: ListTile(
-                    leading: const Icon(
-                      Icons.bookmark,
-                      color: Colors.orange,
-                    ),
-                    title: Text(d.name),
-                    subtitle: Text('${d.subject} • ${d.classLevel}'),
-                    onTap: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => DocumentView(document: d),
-                      ),
-                    ),
-                    trailing: IconButton(
-                      icon: const Icon(Icons.bookmark_remove),
-                      onPressed: () async {
-                        await BrainStore.toggleSaved(d.id);
-                        setState(() {});
-                      },
-                    ),
-                  ),
-                );
-              },
-            ),
-    );
-  }
-}
-
-// ============================================================
-// AI RESEARCH
-// ============================================================
-
-class AIResearchScreen extends StatelessWidget {
-  const AIResearchScreen({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('AI Research Studio')),
-      body: ListView(
-        padding: const EdgeInsets.all(14),
-        children: [
-          Text(
-            'Knowledge library: ${BrainStore.documentCount} documents • '
-            '${BrainStore.chunkCount} passages',
-            style: const TextStyle(color: Colors.black54),
-          ),
           const SizedBox(height: 15),
-          researchTask(
-            context,
-            Icons.question_answer,
-            Colors.red,
-            'Solve UNEB Questions',
-            'Enter a Geography or History question',
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(15),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'OFFLINE RESEARCH STATUS',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 8),
+                  Text('Documents: ${BrainSearch.documentCount}'),
+                  Text('Brain passages: ${BrainSearch.chunkCount}'),
+                  const Text('Mode: Offline source retrieval'),
+                ],
+              ),
+            ),
           ),
-          researchTask(
-            context,
-            Icons.search,
-            Colors.blue,
-            'Search My Books',
-            'Enter a topic or keyword',
-          ),
-          researchTask(
+          const SizedBox(height: 10),
+          task(
             context,
             Icons.description,
-            Colors.green,
-            'Explain a Concept',
-            'Explain a concept using my uploaded books',
+            Colors.blue,
+            'Create Revision Notes',
+            'Summarize faulting',
           ),
-          researchTask(
+          task(
             context,
-            Icons.list_alt,
+            Icons.book,
+            Colors.green,
+            'Create Lesson Plan',
+            'Create a Geography lesson plan on faulting',
+          ),
+          task(
+            context,
+            Icons.video_collection,
+            Colors.orange,
+            'Create Video Script',
+            'Create a teaching video script on faulting',
+          ),
+          task(
+            context,
+            Icons.quiz,
+            Colors.red,
+            'Solve UNEB Questions',
+            'Define faulting',
+          ),
+          task(
+            context,
+            Icons.edit_note,
             Colors.purple,
-            'CK - CU - AP Response Guide',
-            'Enter an examination question',
+            'Create Tests',
+            'Create a test on faulting',
+          ),
+          task(
+            context,
+            Icons.school,
+            Colors.teal,
+            'Explain a Topic',
+            'Explain climate change',
+          ),
+          task(
+            context,
+            Icons.compare_arrows,
+            Colors.indigo,
+            'Compare Concepts',
+            'Compare block mountains and rift valleys',
           ),
         ],
       ),
     );
   }
-}
 
-Widget researchTask(
-  BuildContext context,
-  IconData icon,
-  Color color,
-  String title,
-  String hint,
-) {
-  return Card(
-    child: ListTile(
-      leading: CircleAvatar(
-        backgroundColor: color,
-        child: Icon(icon, color: Colors.white),
-      ),
-      title: Text(title),
-      subtitle: Text(hint),
-      trailing: const Icon(Icons.chevron_right),
-      onTap: () => Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) => AskScreen(title: title, hint: hint),
+  Widget task(
+    BuildContext context,
+    IconData icon,
+    Color color,
+    String label,
+    String prompt,
+  ) {
+    return Card(
+      child: ListTile(
+        leading: CircleAvatar(
+          backgroundColor: color,
+          child: Icon(icon, color: Colors.white),
         ),
+        title: Text(
+          label,
+          style: const TextStyle(fontWeight: FontWeight.w600),
+        ),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => openQuestion(label, prompt),
       ),
-    ),
-  );
+    );
+  }
 }
 
 // ============================================================
@@ -1667,30 +1535,53 @@ class AskScreen extends StatefulWidget {
 class _AskScreenState extends State<AskScreen> {
   final controller = TextEditingController();
 
-  String answer = 'Enter your question and tap Ask.';
+  String answer = 'Enter a question and tap ASK AI.';
   String subject = 'All';
+  String classLevel = 'All';
+  String curriculum = 'All';
+
   bool loading = false;
 
-  void ask() {
+  Future<void> ask() async {
     final question = controller.text.trim();
 
     if (question.isEmpty) return;
 
-    setState(() => loading = true);
+    setState(() {
+      loading = true;
+      answer = 'Searching relevant academic passages...';
+    });
 
-    final results = BrainStore.search(
-      question,
-      subject: subject,
+    // Yield to the UI before running the search.
+    await Future<void>.delayed(
+      const Duration(milliseconds: 50),
     );
 
-    final response = BrainStore.buildAnswer(
+    final results = BrainSearch.search(
+      question,
+      subject: subject,
+      classLevel: classLevel,
+      curriculum: curriculum,
+    );
+
+    final output = BrainSearch.buildDirectAnswer(
       question,
       results,
     );
 
+    if (!mounted) return;
+
     setState(() {
-      answer = response;
+      answer = output;
       loading = false;
+    });
+  }
+
+  void clear() {
+    controller.clear();
+
+    setState(() {
+      answer = 'Enter a question and tap ASK AI.';
     });
   }
 
@@ -1700,45 +1591,89 @@ class _AskScreenState extends State<AskScreen> {
     super.dispose();
   }
 
+  Widget filter(
+    String label,
+    String value,
+    List<String> options,
+    ValueChanged<String?> onChanged,
+  ) {
+    return DropdownButtonFormField<String>(
+      value: value,
+      decoration: InputDecoration(
+        labelText: label,
+        border: const OutlineInputBorder(),
+      ),
+      items: options
+          .map((v) => DropdownMenuItem(value: v, child: Text(v)))
+          .toList(),
+      onChanged: loading ? null : onChanged,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: Text(widget.title)),
       body: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(15),
         child: Column(
           children: [
             TextField(
               controller: controller,
               minLines: 1,
               maxLines: 4,
+              textInputAction: TextInputAction.done,
               decoration: InputDecoration(
                 hintText: widget.hint,
                 border: const OutlineInputBorder(),
               ),
+              onSubmitted: (_) => ask(),
             ),
-            const SizedBox(height: 10),
-            DropdownButtonFormField<String>(
-              value: subject,
-              decoration: const InputDecoration(
-                labelText: 'Search subject',
-              ),
-              items: [
+            const SizedBox(height: 12),
+            filter(
+              'Search subject',
+              subject,
+              [
                 'All',
                 'Geography',
                 'History',
                 'CRE',
                 'IRE',
+                'Biology',
+                'Chemistry',
+                'Physics',
+                'English',
+                'Mathematics',
                 'General',
-              ].map(
-                (v) => DropdownMenuItem(value: v, child: Text(v)),
-              ).toList(),
-              onChanged: (v) => setState(() => subject = v ?? 'All'),
+              ],
+              (v) => setState(() => subject = v!),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: filter(
+                    'Class',
+                    classLevel,
+                    ['All', 'S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'General'],
+                    (v) => setState(() => classLevel = v!),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: filter(
+                    'Curriculum',
+                    curriculum,
+                    ['All', 'CBC', 'UNEB', 'UACE', 'General'],
+                    (v) => setState(() => curriculum = v!),
+                  ),
+                ),
+              ],
             ),
             const SizedBox(height: 12),
             SizedBox(
               width: double.infinity,
-              height: 50,
+              height: 55,
               child: FilledButton(
                 onPressed: loading ? null : ask,
                 child: Text(loading ? 'SEARCHING...' : 'ASK AI'),
@@ -1751,17 +1686,16 @@ class _AskScreenState extends State<AskScreen> {
                     Clipboard.setData(
                       ClipboardData(text: answer),
                     );
+
                     ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Copied successfully')),
+                      const SnackBar(content: Text('Answer copied')),
                     );
                   },
                   icon: const Icon(Icons.copy),
                   label: const Text('Copy'),
                 ),
                 TextButton.icon(
-                  onPressed: () => setState(
-                    () => answer = 'Enter your question and tap Ask.',
-                  ),
+                  onPressed: clear,
                   icon: const Icon(Icons.delete),
                   label: const Text('Clear'),
                 ),
@@ -1769,15 +1703,19 @@ class _AskScreenState extends State<AskScreen> {
             ),
             const Divider(),
             Expanded(
-              child: SingleChildScrollView(
-                child: SelectableText(
-                  loading ? 'Searching your knowledge library...' : answer,
-                  style: const TextStyle(
-                    fontSize: 15,
-                    height: 1.65,
-                  ),
-                ),
-              ),
+              child: loading
+                  ? const Center(
+                      child: CircularProgressIndicator(),
+                    )
+                  : SingleChildScrollView(
+                      child: SelectableText(
+                        answer,
+                        style: const TextStyle(
+                          fontSize: 16,
+                          height: 1.65,
+                        ),
+                      ),
+                    ),
             ),
           ],
         ),
@@ -1787,79 +1725,128 @@ class _AskScreenState extends State<AskScreen> {
 }
 
 // ============================================================
-// AI STUDIO
+// ORGANIZED DOCUMENT LIBRARY
 // ============================================================
 
-class AIStudioScreen extends StatelessWidget {
-  const AIStudioScreen({super.key});
+class LibraryScreen extends StatefulWidget {
+  const LibraryScreen({super.key});
+
+  @override
+  State<LibraryScreen> createState() => _LibraryScreenState();
+}
+
+class _LibraryScreenState extends State<LibraryScreen> {
+  String search = '';
 
   @override
   Widget build(BuildContext context) {
+    final docs = BrainSearch.documents.where((d) {
+      return d.name.toLowerCase().contains(search.toLowerCase()) ||
+          d.subject.toLowerCase().contains(search.toLowerCase()) ||
+          d.classLevel.toLowerCase().contains(search.toLowerCase());
+    }).toList();
+
     return Scaffold(
-      appBar: AppBar(title: const Text('MTRDF AI Studio')),
-      body: ListView(
-        padding: const EdgeInsets.all(14),
+      appBar: AppBar(title: const Text('My Organized Library')),
+      body: Column(
         children: [
-          const Text(
-            'Academic production workspace',
-            style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: TextField(
+              decoration: const InputDecoration(
+                prefixIcon: Icon(Icons.search),
+                hintText: 'Search documents...',
+              ),
+              onChanged: (v) => setState(() => search = v),
+            ),
           ),
-          const SizedBox(height: 12),
-          studioTask(
-            context,
-            Icons.summarize,
-            'Summarize to Notes',
-            'Summarize the topic',
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text('Documents: ${BrainSearch.documentCount}'),
+                Text('Passages: ${BrainSearch.chunkCount}'),
+              ],
+            ),
           ),
-          studioTask(
-            context,
-            Icons.menu_book,
-            'Create Revision Notes',
-            'Create revision notes on the topic',
-          ),
-          studioTask(
-            context,
-            Icons.quiz,
-            'Create Tests',
-            'Create examination questions on the topic',
-          ),
-          studioTask(
-            context,
-            Icons.edit_document,
-            'Create Lesson Plan',
-            'Create a lesson plan on the topic',
-          ),
-          studioTask(
-            context,
-            Icons.video_library,
-            'Create Educational Video Script',
-            'Create a video script on the topic',
+          const SizedBox(height: 8),
+          Expanded(
+            child: docs.isEmpty
+                ? Center(
+                    child: Text(
+                      BrainSearch.documentCount == 0
+                          ? 'No organized documents yet.\nImport PDF / DOCX / TXT.'
+                          : 'No matching documents found.',
+                      textAlign: TextAlign.center,
+                    ),
+                  )
+                : ListView.builder(
+                    itemCount: docs.length,
+                    itemBuilder: (context, i) {
+                      final d = docs[i];
+
+                      return Card(
+                        child: ListTile(
+                          leading: const Icon(
+                            Icons.description,
+                            color: brandBlue,
+                          ),
+                          title: Text(
+                            d.name,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          subtitle: Text(
+                            '${d.subject} • ${d.classLevel} • ${d.curriculum}\n'
+                            '${d.text.length} characters',
+                          ),
+                          isThreeLine: true,
+                          trailing: IconButton(
+                            icon: const Icon(
+                              Icons.delete_outline,
+                              color: Colors.red,
+                            ),
+                            onPressed: () async {
+                              final confirmed = await showDialog<bool>(
+                                context: context,
+                                builder: (ctx) => AlertDialog(
+                                  title: const Text('Delete document?'),
+                                  content: Text(
+                                    'Delete ${d.name} and its associated passages?',
+                                  ),
+                                  actions: [
+                                    TextButton(
+                                      onPressed: () =>
+                                          Navigator.pop(ctx, false),
+                                      child: const Text('CANCEL'),
+                                    ),
+                                    FilledButton(
+                                      onPressed: () =>
+                                          Navigator.pop(ctx, true),
+                                      child: const Text('DELETE'),
+                                    ),
+                                  ],
+                                ),
+                              );
+
+                              if (confirmed == true) {
+                                await BrainSearch.deleteDocument(d.id);
+
+                                if (mounted) setState(() {});
+                              }
+                            },
+                          ),
+                        ),
+                      );
+                    },
+                  ),
           ),
         ],
       ),
     );
   }
-}
-
-Widget studioTask(
-  BuildContext context,
-  IconData icon,
-  String title,
-  String hint,
-) {
-  return Card(
-    child: ListTile(
-      leading: Icon(icon, color: brandBlue, size: 30),
-      title: Text(title),
-      trailing: const Icon(Icons.chevron_right),
-      onTap: () => Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) => AskScreen(title: title, hint: hint),
-        ),
-      ),
-    ),
-  );
 }
 
 // ============================================================
@@ -1871,39 +1858,76 @@ class GuideScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final topics = [
-      'CBC teaching and learning',
-      'UNEB examination preparation',
-      'CK - CU - AP response methodology',
-      'Lesson planning',
-      'Continuous assessment',
-      'Geography teaching',
-      'History teaching',
-      'Assessment and marking',
+    final guides = [
+      'MTRDF ANSWER ORGANIZATION',
+      'CK - Content Knowledge',
+      'CU - Conceptual Understanding',
+      'AP - Application',
+      'UNEB examination response guidance',
+      'CBC lesson planning',
+      'Continuous assessment guidance',
+      'Geography and History teaching strategies',
     ];
 
     return Scaffold(
       appBar: AppBar(title: const Text('Mwalimu Guide')),
       body: ListView(
-        padding: const EdgeInsets.all(12),
-        children: topics.map((topic) {
-          return Card(
-            child: ListTile(
-              leading: const Icon(Icons.school, color: brandBlue),
-              title: Text(topic),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => AskScreen(
-                    title: topic,
-                    hint: 'Ask a question about $topic',
+        padding: const EdgeInsets.all(14),
+        children: [
+          const Card(
+            child: Padding(
+              padding: EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'MTRDF ANSWER ORGANIZATION GUIDE',
+                    style: TextStyle(
+                      fontSize: 19,
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
-                ),
+                  SizedBox(height: 18),
+                  Text(
+                    'CK - CONTENT KNOWLEDGE',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  Text(
+                    'Identify the relevant geographical or historical concept.',
+                  ),
+                  SizedBox(height: 15),
+                  Text(
+                    'CU - CONCEPTUAL UNDERSTANDING',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  Text(
+                    'Explain the concept, its processes and relationships.',
+                  ),
+                  SizedBox(height: 15),
+                  Text(
+                    'AP - APPLICATION',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  Text(
+                    'Apply the explanation to a geographical or historical example, location or practical situation.',
+                  ),
+                ],
               ),
             ),
-          );
-        }).toList(),
+          ),
+          const SizedBox(height: 10),
+          ...guides.map(
+            (item) => Card(
+              child: ListTile(
+                leading: const Icon(
+                  Icons.menu_book,
+                  color: brandBlue,
+                ),
+                title: Text(item),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1913,208 +1937,52 @@ class GuideScreen extends StatelessWidget {
 // PERFORMANCE TRACKER
 // ============================================================
 
-class PerformanceScreen extends StatefulWidget {
+class PerformanceScreen extends StatelessWidget {
   const PerformanceScreen({super.key});
-
-  @override
-  State<PerformanceScreen> createState() => _PerformanceScreenState();
-}
-
-class _PerformanceScreenState extends State<PerformanceScreen> {
-  final nameController = TextEditingController();
-  final subjectController = TextEditingController();
-  final markController = TextEditingController();
-  final maximumController = TextEditingController(text: '100');
-
-  final List<Map<String, dynamic>> records = [];
-
-  double get average {
-    if (records.isEmpty) return 0;
-
-    final percentages = records.map(
-      (r) => r['mark'] as double,
-    );
-
-    return percentages.reduce((a, b) => a + b) / records.length;
-  }
-
-  Future<void> saveRecord() async {
-    final name = nameController.text.trim();
-    final subject = subjectController.text.trim();
-    final mark = double.tryParse(markController.text);
-    final maximum = double.tryParse(maximumController.text);
-
-    if (name.isEmpty || subject.isEmpty ||
-        mark == null || maximum == null ||
-        maximum <= 0 || mark < 0 || mark > maximum) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Enter valid learner, subject and marks.'),
-        ),
-      );
-      return;
-    }
-
-    setState(() {
-      records.add({
-        'name': name,
-        'subject': subject,
-        'mark': mark / maximum * 100,
-      });
-
-      nameController.clear();
-      subjectController.clear();
-      markController.clear();
-    });
-
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('mtrdf_performance_v18', jsonEncode(records));
-  }
-
-  Future<void> loadRecords() async {
-    final prefs = await SharedPreferences.getInstance();
-    final saved = prefs.getString('mtrdf_performance_v18');
-
-    if (saved == null) return;
-
-    final decoded = jsonDecode(saved);
-
-    if (decoded is List && mounted) {
-      setState(() {
-        records
-          ..clear()
-          ..addAll(
-            decoded.whereType<Map>().map(
-              (e) => Map<String, dynamic>.from(e),
-            ),
-          );
-      });
-    }
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    loadRecords();
-  }
-
-  @override
-  void dispose() {
-    nameController.dispose();
-    subjectController.dispose();
-    markController.dispose();
-    maximumController.dispose();
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Performance Tracker')),
       body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
+        padding: const EdgeInsets.all(15),
+        children: const [
           Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                children: [
-                  const Text(
-                    'Learner Assessment Entry',
-                    style: TextStyle(
-                      fontSize: 19,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  TextField(
-                    controller: nameController,
-                    decoration: const InputDecoration(
-                      labelText: 'Learner name',
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: subjectController,
-                    decoration: const InputDecoration(
-                      labelText: 'Subject',
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: markController,
-                          keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(
-                            labelText: 'Marks obtained',
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: TextField(
-                          controller: maximumController,
-                          keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(
-                            labelText: 'Maximum marks',
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton.icon(
-                      onPressed: saveRecord,
-                      icon: const Icon(Icons.save),
-                      label: const Text('SAVE ASSESSMENT'),
-                    ),
-                  ),
-                ],
+            child: ListTile(
+              leading: Icon(Icons.assessment, color: brandBlue),
+              title: Text('Assessment planning'),
+              subtitle: Text(
+                'Organise learner assessments and examination activities.',
               ),
             ),
           ),
-          const SizedBox(height: 14),
           Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                children: [
-                  const Text('Class Performance Overview'),
-                  Text(
-                    '${average.toStringAsFixed(1)}%',
-                    style: const TextStyle(
-                      fontSize: 34,
-                      color: brandBlue,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  Text('${records.length} assessment records'),
-                ],
+            child: ListTile(
+              leading: Icon(Icons.groups, color: Colors.green),
+              title: Text('Learner progress'),
+              subtitle: Text(
+                'Monitor learner performance and progress.',
               ),
             ),
           ),
-          const SizedBox(height: 12),
-          ...records.map((r) {
-            final mark = r['mark'] as double;
-
-            return Card(
-              child: ListTile(
-                title: Text(r['name'].toString()),
-                subtitle: Text(r['subject'].toString()),
-                trailing: Text(
-                  '${mark.toStringAsFixed(1)}%',
-                  style: const TextStyle(
-                    fontWeight: FontWeight.bold,
-                    color: brandBlue,
-                  ),
-                ),
+          Card(
+            child: ListTile(
+              leading: Icon(Icons.bar_chart, color: Colors.orange),
+              title: Text('Performance analysis'),
+              subtitle: Text(
+                'Prepare to analyse assessment results and identify learning gaps.',
               ),
-            );
-          }),
+            ),
+          ),
+          Card(
+            child: ListTile(
+              leading: Icon(Icons.assignment, color: Colors.purple),
+              title: Text('Continuous assessment'),
+              subtitle: Text(
+                'Support assessment records and planning.',
+              ),
+            ),
+          ),
         ],
       ),
     );

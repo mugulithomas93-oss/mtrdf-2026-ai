@@ -206,14 +206,11 @@ class BrainSearch {
     return File('${dir.path}/brain.json');
   }
 
-  // ----------------------------------------------------------
   // LOAD AND SAVE
-  // ----------------------------------------------------------
 
   static Future<void> load() async {
     if (isLoaded) return;
 
-    // Load organized documents.
     try {
       final file = await _databaseFile();
 
@@ -234,7 +231,7 @@ class BrainSearch {
       }
     } catch (_) {}
 
-    // Recover an older organized database if necessary.
+    // Recover older organized database.
     if (_documents.isEmpty) {
       try {
         final oldFile = File(
@@ -257,10 +254,8 @@ class BrainSearch {
       } catch (_) {}
     }
 
-    // Load brain passages independently.
     await loadBrain();
 
-    // Create chunks from documents only when necessary.
     if (_chunks.isEmpty && _documents.isNotEmpty) {
       await rebuildBrainAndSave();
     }
@@ -315,9 +310,7 @@ class BrainSearch {
     await saveBrain();
   }
 
-  // ----------------------------------------------------------
   // TEXT CHUNKING
-  // ----------------------------------------------------------
 
   static List<BrainChunk> makeChunks(BrainDocument doc) {
     final output = <BrainChunk>[];
@@ -332,7 +325,8 @@ class BrainSearch {
     int start = 0;
 
     while (start < text.length) {
-      int end = (start + size).clamp(0, text.length);
+      // CORRECTION: Explicitly convert clamp result to int.
+      int end = (start + size).clamp(0, text.length).toInt();
 
       if (end < text.length) {
         final boundary = text.lastIndexOf('. ', end);
@@ -381,9 +375,7 @@ class BrainSearch {
     await saveBrain();
   }
 
-  // ----------------------------------------------------------
   // IMPORT DOCUMENTS
-  // ----------------------------------------------------------
 
   static Future<bool> importFile({
     required String subject,
@@ -452,9 +444,7 @@ class BrainSearch {
     }
   }
 
-  // ----------------------------------------------------------
   // IMPORT OLD BRAIN JSON
-  // ----------------------------------------------------------
 
   static Future<int> importBrainJson() async {
     try {
@@ -507,9 +497,7 @@ class BrainSearch {
     }
   }
 
-  // ----------------------------------------------------------
   // DELETE DOCUMENT
-  // ----------------------------------------------------------
 
   static Future<void> deleteDocument(String id) async {
     final matching = _documents.where((d) => d.id == id).toList();
@@ -518,16 +506,13 @@ class BrainSearch {
 
     if (matching.isNotEmpty) {
       final name = matching.first.name;
-
       _chunks.removeWhere((c) => c.docName == name);
     }
 
     await save();
   }
 
-  // ----------------------------------------------------------
   // SEARCH ENGINE
-  // ----------------------------------------------------------
 
   static const Set<String> stopWords = {
     'what', 'when', 'where', 'which', 'who', 'why', 'how',
@@ -539,7 +524,8 @@ class BrainSearch {
     'between', 'importance', 'causes', 'effects', 'ways',
     'measures', 'control', 'controlling', 'account',
     'contribution', 'positive', 'negative', 'following',
-    'above', 'below', 'describe', 'briefly',
+    // CORRECTION: 'describe' is not repeated.
+    'above', 'below', 'briefly',
   };
 
   static List<String> keywords(String question) {
@@ -571,11 +557,11 @@ class BrainSearch {
 
     for (final chunk in _chunks) {
       if (subject != 'All' && chunk.subject != subject) continue;
-
       if (classLevel != 'All' && chunk.classLevel != classLevel) continue;
 
-      if (curriculum != 'All' &&
-          chunk.curriculum != curriculum) continue;
+      if (curriculum != 'All' && chunk.curriculum != curriculum) {
+        continue;
+      }
 
       final lower = chunk.text.toLowerCase();
 
@@ -606,12 +592,14 @@ class BrainSearch {
       }
     }
 
-    // Search document text too if no chunk results exist.
+    // Search document text if no chunk results exist.
     if (candidates.isEmpty) {
       for (final doc in _documents) {
         if (subject != 'All' && doc.subject != subject) continue;
         if (classLevel != 'All' && doc.classLevel != classLevel) continue;
-        if (curriculum != 'All' && doc.curriculum != curriculum) continue;
+        if (curriculum != 'All' && doc.curriculum != curriculum) {
+          continue;
+        }
 
         final paragraphs = doc.text
             .split(RegExp(r'\n+|(?<=[.!?])\s+'))
@@ -663,9 +651,7 @@ class BrainSearch {
     return unique;
   }
 
-  // ----------------------------------------------------------
   // SOURCE-BASED ANSWER ORGANIZER
-  // ----------------------------------------------------------
 
   static String buildDirectAnswer(
     String question,
@@ -718,12 +704,9 @@ Brain: $chunkCount passages
           ).hasMatch(lower),
         ).length;
 
-        // Avoid displaying unrelated sentences from a matching chunk.
         if (matchingWords == 0) continue;
 
-        final key = lower;
-
-        if (sentenceSet.add(key)) {
+        if (sentenceSet.add(lower)) {
           relevantSentences.add(clean);
         }
       }
@@ -788,13 +771,19 @@ Brain: $chunkCount passages
       output.writeln('MTRDF ANSWER ORGANIZATION GUIDE');
       output.writeln('');
       output.writeln('CK - Content Knowledge:');
-      output.writeln('Identify the correct geographical or historical concept.');
+      output.writeln(
+        'Identify the correct geographical or historical concept.',
+      );
       output.writeln('');
       output.writeln('CU - Conceptual Understanding:');
-      output.writeln('Explain how and why the concept occurs, using the retrieved evidence.');
+      output.writeln(
+        'Explain how and why the concept occurs, using the retrieved evidence.',
+      );
       output.writeln('');
       output.writeln('AP - Application:');
-      output.writeln('Apply the explanation to an appropriate example, location or practical situation. Verify the example against your source.');
+      output.writeln(
+        'Apply the explanation to an appropriate example, location or practical situation. Verify the example against your source.',
+      );
     }
 
     output.writeln('');
@@ -835,13 +824,16 @@ class MTRDFApp extends StatelessWidget {
           foregroundColor: Colors.white,
           centerTitle: false,
         ),
-        cardTheme: CardThemeData(
+
+        // CORRECTION: CardTheme for Flutter 3.22.
+        cardTheme: CardTheme(
           color: const Color(0xFFF4F3FA),
           elevation: 1,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(18),
           ),
         ),
+
         inputDecorationTheme: const InputDecorationTheme(
           filled: true,
           fillColor: Colors.white,
@@ -1552,7 +1544,6 @@ class _AskScreenState extends State<AskScreen> {
       answer = 'Searching relevant academic passages...';
     });
 
-    // Yield to the UI before running the search.
     await Future<void>.delayed(
       const Duration(milliseconds: 50),
     );

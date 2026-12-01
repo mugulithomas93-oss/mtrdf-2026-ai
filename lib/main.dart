@@ -36,3 +36,28 @@ String extractPdfText(List<int> bytes) {
 }
 
 String extractDocxText(List<int> bytes) {
+  try {
+    final archive = ZipDecoder().decodeBytes(bytes);
+    for (final file in archive) {
+      if (file.name == 'word/document.xml') {
+        final xml = utf8.decode(
+          file.content as List<int>,
+          allowMalformed: true,
+        );
+
+        final formatted = xml
+            .replaceAll(RegExp(r'<w:tab[^>]*/>'), ' ')
+            .replaceAll(RegExp(r'</w:p>'), '\n')
+            .replaceAll(RegExp(r'<w:br[^>]*/>'), '\n');
+
+        final plain = formatted.replaceAll(
+          RegExp(r'<[^>]+>'),
+          ' ',
+        );
+
+        return plain
+            .replaceAll('&amp;', '&')
+            .replaceAll('&lt;', '<')
+            .replaceAll('&gt;', '>')
+            .replaceAll('&quot;', '"')
+            .replaceAll('&apos;',

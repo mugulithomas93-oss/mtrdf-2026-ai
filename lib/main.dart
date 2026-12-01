@@ -57,14 +57,14 @@ String extractDocxText(List<int> bytes) {
         );
 
         return plain
-            .replaceAll('&amp;', '&')
-            .replaceAll('&lt;', '<')
-            .replaceAll('&gt;', '>')
-            .replaceAll('&quot;', '"')
-            .replaceAll('&apos;', "'")
-            .replaceAll(RegExp(r'[ \t]+'), ' ')
-            .replaceAll(RegExp(r'\n\s*\n+'), '\n\n')
-            .trim();
+    .replaceAll('&amp;', '&')
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&quot;', '"')
+    .replaceAll(RegExp(r'&#39;|&apos;'), "'")
+    .replaceAll(RegExp(r'[ \t]+'), ' ')
+    .replaceAll(RegExp(r'\n\s*\n+'), '\n\n')
+    .trim();
       }
     }
   } catch (_) {}

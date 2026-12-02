@@ -2362,6 +2362,20 @@ class PerformanceScreen extends StatelessWidget {
     );
   }
 }
+            ListTile(
+  leading: const Icon(Icons.cloud_sync),
+  title: const Text('AI Connection'),
+  subtitle: const Text('Configure and test online AI'),
+  trailing: const Icon(Icons.arrow_forward_ios),
+  onTap: () {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => const BackendSettingsScreen(),
+      ),
+    );
+  },
+),
             
 class BackendSettingsScreen extends StatefulWidget {
   const BackendSettingsScreen({super.key});

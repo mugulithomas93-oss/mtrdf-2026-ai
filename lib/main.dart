@@ -1453,54 +1453,434 @@ class _AIResearchScreenState extends State<AIResearchScreen> {
             context,
             Icons.quiz,
             Colors.red,
-            'Solve UNEB Questions',
-            'Define faulting',
-          ),
-          task(
-            context,
-            Icons.edit_note,
-            Colors.purple,
-            'Create Tests',
-            'Create a test on faulting',
-          ),
-          task(
-            context,
-            Icons.school,
-            Colors.teal,
-            'Explain a Topic',
-            'Explain climate change',
-          ),
-          task(
-            context,
-            Icons.compare_arrows,
-            Colors.indigo,
-            'Compare Concepts',
-            'Compare block mountains and rift valleys',
-          ),
-        ],
+
+class AskScreen extends StatefulWidget {
+  final String title;
+  final String hint;
+
+  const AskScreen({
+    super.key,
+    required this.title,
+    required this.hint,
+  });
+
+  @override
+  State<AskScreen> createState() => _AskScreenState();
+}
+
+class _AskScreenState extends State<AskScreen> {
+  final controller = TextEditingController();
+  final instructionController = TextEditingController();
+
+  String answer = 'Enter a question and tap ASK AI.';
+
+  String subject = 'All';
+  String classLevel = 'All';
+  String curriculum = 'All';
+
+  String answerStyle = 'Follow my instructions';
+
+  String responseMode = 'Not started';
+
+  bool loading = false;
+  bool useOnline = true;
+
+  final List<Map<String, String>> conversation = [];
+
+  Future<void> ask() async {
+    final question = controller.text.trim();
+
+    if (question.isEmpty || loading) return;
+
+    final userMessage = <String, String>{
+      'role': 'user',
+      'content': question,
+    };
+
+    setState(() {
+      loading = true;
+      answer = 'MTRDF AI is analysing your question...';
+      responseMode = 'Processing';
+    });
+
+    await Future<void>.delayed(
+      const Duration(milliseconds: 50),
+    );
+
+    // --------------------------------------------------------
+    // STEP 1: SEARCH THE EXISTING OFFLINE LIBRARY
+    // --------------------------------------------------------
+
+    final results = BrainSearch.search(
+      question,
+      subject: subject,
+      classLevel: classLevel,
+      curriculum: curriculum,
+      limit: 8,
+    );
+
+    final offlineAnswer = BrainSearch.buildDirectAnswer(
+      question,
+      results,
+    );
+
+    final sourceEvidence = results.map((item) {
+      return '''
+Document: ${item.documentName}
+Subject: ${item.subject}
+Class: ${item.classLevel}
+Relevance score: ${item.score}
+Passage: ${item.text}
+''';
+    }).join('\n');
+
+    // --------------------------------------------------------
+    // STEP 2: TRY ONLINE OPENAI
+    // --------------------------------------------------------
+
+    if (useOnline && AiService.instance.isConfigured) {
+      try {
+        final messages = [
+          ...conversation,
+          userMessage,
+        ];
+
+        final onlineAnswer = await AiService.instance.ask(
+          messages: messages,
+          subject: subject,
+          classLevel: classLevel,
+          curriculum: curriculum,
+          answerStyle: answerStyle,
+          instructions: instructionController.text.trim(),
+          sourceEvidence: sourceEvidence.length > 12000
+              ? sourceEvidence.substring(0, 12000)
+              : sourceEvidence,
+        );
+
+        if (!mounted) return;
+
+        setState(() {
+          conversation.add(userMessage);
+
+          conversation.add({
+            'role': 'assistant',
+            'content': onlineAnswer,
+          });
+
+          answer = onlineAnswer;
+          responseMode = 'OpenAI Online AI';
+          loading = false;
+        });
+
+        return;
+      } catch (e) {
+        debugPrint('Online AI failed: $e');
+      }
+    }
+
+    // --------------------------------------------------------
+    // STEP 3: AUTOMATIC OFFLINE FALLBACK
+    // --------------------------------------------------------
+
+    final fallback = '''
+MTRDF AI 19.0
+OFFLINE RESEARCH MODE
+
+Online AI was unavailable or has not been configured.
+
+$offlineAnswer
+
+Note: This response was generated from your local
+document library. It is not an OpenAI-generated answer.
+''';
+
+    if (!mounted) return;
+
+    setState(() {
+      conversation.add(userMessage);
+
+      conversation.add({
+        'role': 'assistant',
+        'content': offlineAnswer,
+      });
+
+      answer = fallback;
+      responseMode = 'Offline Research';
+      loading = false;
+    });
+  }
+
+  void clear() {
+    controller.clear();
+
+    setState(() {
+      conversation.clear();
+      answer = 'Enter a question and tap ASK AI.';
+      responseMode = 'Not started';
+    });
+  }
+
+  void applyInstruction(String instruction) {
+    instructionController.text = instruction;
+
+    setState(() {
+      answerStyle = instruction;
+    });
+  }
+
+  @override
+  void dispose() {
+    controller.dispose();
+    instructionController.dispose();
+    super.dispose();
+  }
+
+  Widget filter(
+    String label,
+    String value,
+    List<String> options,
+    ValueChanged<String?> onChanged,
+  ) {
+    return DropdownButtonFormField<String>(
+      value: value,
+      decoration: InputDecoration(
+        labelText: label,
+        border: const OutlineInputBorder(),
       ),
+      items: options
+          .map(
+            (v) => DropdownMenuItem(
+              value: v,
+              child: Text(v),
+            ),
+          )
+          .toList(),
+      onChanged: loading ? null : onChanged,
     );
   }
 
-  Widget task(
-    BuildContext context,
-    IconData icon,
-    Color color,
-    String label,
-    String prompt,
-  ) {
-    return Card(
-      child: ListTile(
-        leading: CircleAvatar(
-          backgroundColor: color,
-          child: Icon(icon, color: Colors.white),
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(widget.title),
+        actions: [
+          IconButton(
+            tooltip: 'Clear conversation',
+            onPressed: loading ? null : clear,
+            icon: const Icon(Icons.refresh),
+          ),
+        ],
+      ),
+      body: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          children: [
+            // QUESTION
+            TextField(
+              controller: controller,
+              minLines: 1,
+              maxLines: 4,
+              textInputAction: TextInputAction.done,
+              decoration: InputDecoration(
+                hintText: widget.hint,
+                prefixIcon: const Icon(Icons.search),
+                border: const OutlineInputBorder(),
+              ),
+              onSubmitted: (_) => ask(),
+            ),
+
+            const SizedBox(height: 10),
+
+            // SUBJECT
+            filter(
+              'Subject',
+              subject,
+              [
+                'All',
+                'Geography',
+                'History',
+                'CRE',
+                'IRE',
+                'Biology',
+                'Chemistry',
+                'Physics',
+                'English',
+                'Mathematics',
+                'General',
+              ],
+              (v) => setState(() => subject = v!),
+            ),
+
+            const SizedBox(height: 10),
+
+            // CLASS AND CURRICULUM
+            Row(
+              children: [
+                Expanded(
+                  child: filter(
+                    'Class',
+                    classLevel,
+                    [
+                      'All',
+                      'S1',
+                      'S2',
+                      'S3',
+                      'S4',
+                      'S5',
+                      'S6',
+                      'General',
+                    ],
+                    (v) => setState(() => classLevel = v!),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: filter(
+                    'Curriculum',
+                    curriculum,
+                    [
+                      'All',
+                      'CBC',
+                      'UNEB',
+                      'UACE',
+                      'General',
+                    ],
+                    (v) => setState(() => curriculum = v!),
+                  ),
+                ),
+              ],
+            ),
+
+            const SizedBox(height: 10),
+
+            // RESPONSE STYLE
+            TextField(
+              controller: instructionController,
+              minLines: 1,
+              maxLines: 3,
+              decoration: const InputDecoration(
+                labelText: 'Additional instructions',
+                hintText:
+                    'e.g. Use CK-CU-AP, give 10 points, '
+                    'include Ugandan examples...',
+                prefixIcon: Icon(Icons.tune),
+              ),
+            ),
+
+            const SizedBox(height: 8),
+
+            // ONLINE / OFFLINE SWITCH
+            Card(
+              child: SwitchListTile(
+                value: useOnline,
+                onChanged: loading
+                    ? null
+                    : (value) {
+                        setState(() => useOnline = value);
+                      },
+                secondary: const Icon(
+                  Icons.cloud_sync,
+                  color: brandBlue,
+                ),
+                title: const Text(
+                  'Use Online AI when available',
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                subtitle: Text(
+                  useOnline
+                      ? 'OpenAI preferred; offline fallback enabled.'
+                      : 'Offline document research only.',
+                ),
+              ),
+            ),
+
+            const SizedBox(height: 6),
+
+            // RESPONSE MODE
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                'Response mode: $responseMode',
+                style: const TextStyle(
+                  fontWeight: FontWeight.w600,
+                  color: brandBlue,
+                ),
+              ),
+            ),
+
+            const SizedBox(height: 10),
+
+            // ASK BUTTON
+            SizedBox(
+              width: double.infinity,
+              height: 52,
+              child: FilledButton.icon(
+                onPressed: loading ? null : ask,
+                icon: const Icon(Icons.auto_awesome),
+                label: Text(
+                  loading ? 'THINKING...' : 'ASK MTRDF AI',
+                ),
+              ),
+            ),
+
+            // ACTION BUTTONS
+            Row(
+              children: [
+                TextButton.icon(
+                  onPressed: () {
+                    Clipboard.setData(
+                      ClipboardData(text: answer),
+                    );
+
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Answer copied.'),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.copy),
+                  label: const Text('Copy'),
+                ),
+                TextButton.icon(
+                  onPressed: loading ? null : clear,
+                  icon: const Icon(Icons.delete_outline),
+                  label: const Text('New conversation'),
+                ),
+              ],
+            ),
+
+            const Divider(),
+
+            // ANSWER
+            Expanded(
+              child: loading
+                  ? const Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          CircularProgressIndicator(),
+                          SizedBox(height: 15),
+                          Text(
+                            'MTRDF AI is working on your question...',
+                          ),
+                        ],
+                      ),
+                    )
+                  : SingleChildScrollView(
+                      child: SelectableText(
+                        answer,
+                        style: const TextStyle(
+                          fontSize: 15.5,
+                          height: 1.65,
+                        ),
+                      ),
+                    ),
+            ),
+          ],
         ),
-        title: Text(
-          label,
-          style: const TextStyle(fontWeight: FontWeight.w600),
-        ),
-        trailing: const Icon(Icons.chevron_right),
-        onTap: () => openQuestion(label, prompt),
       ),
     );
   }

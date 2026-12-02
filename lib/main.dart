@@ -16,7 +16,10 @@ const String appVersion = '19.0';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  await AiService.instance.initialize();
   await BrainSearch.load();
+
   runApp(const MTRDFApp());
 }
 

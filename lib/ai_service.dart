@@ -1,4 +1,5 @@
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -9,9 +10,7 @@ class AiService {
 
   static final AiService instance = AiService._();
 
-  static const String _urlKey = 'mtrdf_backend_url_v19';
-
-  static const Duration _timeout = Duration(seconds: 100);
+  static const String _urlKey = 'mtrdf_backend_url';
 
   String _baseUrl = '';
 
@@ -20,129 +19,134 @@ class AiService {
   bool get isConfigured => _baseUrl.isNotEmpty;
 
   Future<void> initialize() async {
-    final prefs = await SharedPreferences.getInstance();
-
-    _baseUrl = (prefs.getString(_urlKey) ?? '').trim();
-    _baseUrl = _baseUrl.replaceAll(RegExp(r'/+$'), '');
+    final preferences = await SharedPreferences.getInstance();
+    _baseUrl = preferences.getString(_urlKey) ?? '';
   }
 
-  Future<void> setBackendUrl(String value) async {
+  Future<void> saveBaseUrl(String value) async {
     final cleaned = value.trim().replaceAll(RegExp(r'/+$'), '');
 
-    if (cleaned.isNotEmpty) {
-      final uri = Uri.tryParse(cleaned);
-
-      if (uri == null ||
-          !uri.hasScheme ||
-          uri.host.isEmpty ||
-          !['http', 'https'].contains(uri.scheme)) {
-        throw Exception(
-          'Enter a valid backend URL beginning with https://',
-        );
-      }
-
-      if (uri.scheme != 'https' &&
-          uri.host != 'localhost' &&
-          uri.host != '10.0.2.2') {
-        throw Exception(
-          'Use HTTPS for remote backend connections.',
-        );
-      }
+    if (cleaned.isEmpty) {
+      throw Exception('Enter your backend URL.');
     }
 
-    final prefs = await SharedPreferences.getInstance();
+    final uri = Uri.tryParse(cleaned);
 
-    await prefs.setString(_urlKey, cleaned);
+    if (uri == null ||
+        !uri.hasAuthority ||
+        (uri.scheme != 'https' && uri.scheme != 'http')) {
+      throw Exception(
+        'Enter a valid URL beginning with https:// or http://.',
+      );
+    }
 
+    final preferences = await SharedPreferences.getInstance();
+
+    await preferences.setString(_urlKey, cleaned);
     _baseUrl = cleaned;
   }
 
-  Future<bool> checkConnection() async {
-    if (!isConfigured) return false;
+  Future<void> clearBaseUrl() async {
+    final preferences = await SharedPreferences.getInstance();
+
+    await preferences.remove(_urlKey);
+    _baseUrl = '';
+  }
+
+  Future<Map<String, dynamic>> checkConnection() async {
+    if (!isConfigured) {
+      throw Exception('Backend URL has not been configured.');
+    }
+
+    final uri = Uri.parse('$_baseUrl/health');
 
     try {
       final response = await http
-          .get(Uri.parse('$_baseUrl/health'))
-          .timeout(const Duration(seconds: 15));
+          .get(uri)
+          .timeout(const Duration(seconds: 20));
 
-      if (response.statusCode != 200) return false;
+      if (response.statusCode != 200) {
+        throw Exception('Server returned ${response.statusCode}.');
+      }
 
       final data = jsonDecode(response.body);
 
-      return data is Map && data['status'] == 'healthy';
-    } catch (_) {
-      return false;
+      if (data is! Map<String, dynamic> ||
+          data['status'] != 'ok') {
+        throw Exception('The backend returned an unexpected response.');
+      }
+
+      return data;
+    } on TimeoutException {
+      throw Exception('Connection timed out. Please try again.');
+    } on FormatException {
+      throw Exception('The backend returned invalid data.');
+    } catch (error) {
+      if (error is Exception) rethrow;
+      throw Exception('Could not connect to the MTRDF AI backend.');
     }
   }
 
   Future<String> ask({
     required List<Map<String, String>> messages,
-    String subject = 'General',
-    String classLevel = 'General',
-    String curriculum = 'General',
-    String answerStyle = 'Follow the user instructions',
-    String instructions = '',
-    String sourceEvidence = '',
+    String contextText = '',
   }) async {
     if (!isConfigured) {
       throw Exception(
-        'Online AI is not configured. Enter your backend URL in settings.',
+        'Online AI is not configured. Add your backend URL in AI Connection settings.',
       );
     }
 
     final uri = Uri.parse('$_baseUrl/v1/chat');
 
-    final response = await http
-        .post(
-          uri,
-          headers: {
-            'Content-Type': 'application/json',
-            'Accept': 'application/json',
-          },
-          body: jsonEncode({
-            'messages': messages,
-            'academicContext': {
-              'subject': subject,
-              'classLevel': classLevel,
-              'curriculum': curriculum,
-              'answerStyle': answerStyle,
-              'instructions': instructions,
-              'sourceEvidence': sourceEvidence,
-            },
-          }),
-        )
-        .timeout(_timeout);
-
-    Map<String, dynamic> data;
-
     try {
-      final decoded = jsonDecode(response.body);
+      final response = await http
+          .post(
+            uri,
+            headers: {
+              'Content-Type': 'application/json',
+              'Accept': 'application/json',
+            },
+            body: jsonEncode({
+              'messages': messages,
+              'contextText': contextText,
+            }),
+          )
+          .timeout(const Duration(seconds: 90));
 
-      if (decoded is! Map) {
-        throw Exception('Invalid backend response.');
+      Map<String, dynamic> data;
+
+      try {
+        final decoded = jsonDecode(response.body);
+
+        if (decoded is! Map<String, dynamic>) {
+          throw const FormatException();
+        }
+
+        data = decoded;
+      } on FormatException {
+        throw Exception('The backend returned an invalid response.');
       }
 
-      data = Map<String, dynamic>.from(decoded);
-    } catch (_) {
-      throw Exception(
-        'The backend returned an unreadable response '
-        '(${response.statusCode}).',
-      );
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw Exception(
+          data['error']?.toString() ??
+              'AI request failed (${response.statusCode}).',
+        );
+      }
+
+      final answer = data['answer']?.toString().trim() ?? '';
+
+      if (answer.isEmpty) {
+        throw Exception('The AI service returned an empty answer.');
+      }
+
+      return answer;
+    } on TimeoutException {
+      throw Exception('The AI request timed out. Please try again.');
+    } catch (error) {
+      if (error is Exception) rethrow;
+      throw Exception('Unable to reach the MTRDF AI backend.');
     }
-
-    if (response.statusCode != 200) {
-      throw Exception(
-        data['error']?.toString() ??
-            'AI request failed (${response.statusCode}).',
-      );
-    }
-
-    final answer = data['answer']?.toString() ?? '';
-
-    if (answer.trim().isEmpty) {
-      throw Exception('The AI returned an empty answer.');
-    }
-
-    return answer;
   }
 }

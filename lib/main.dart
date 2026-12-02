@@ -12,7 +12,7 @@ import 'package:syncfusion_flutter_pdf/pdf.dart';
 
 const Color brandBlue = Color(0xFF1A4B8A);
 const Color pageColor = Color(0xFFF4F7FB);
-const String appVersion = '18.0';
+const String appVersion = '19.0';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();

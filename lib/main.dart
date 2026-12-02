@@ -2362,3 +2362,11 @@ class PerformanceScreen extends StatelessWidget {
     );
   }
 }
+            Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+
+  await AiService.instance.initialize();
+  await BrainSearch.load();
+
+  runApp(const MTRDFApp());
+}

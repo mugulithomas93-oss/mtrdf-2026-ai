@@ -3,8 +3,8 @@
   "name": "mtrdf-ai-backend",
   "version": "19.0.0",
   "private": true,
-  "description": "Secure OpenAI backend for MTRDF AI",
   "type": "module",
+  "description": "Node.js API backend for MTRDF AI",
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js"
@@ -14,9 +14,9 @@
   },
   "dependencies": {
     "cors": "^2.8.5",
-    "dotenv": "^16.4.7",
+    "dotenv": "^17.2.3",
     "express": "^5.1.0",
-    "express-rate-limit": "^8.0.1",
+    "express-rate-limit": "^8.2.1",
     "helmet": "^8.1.0",
     "openai": "^7.65.0"
   }

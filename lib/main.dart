@@ -2362,11 +2362,225 @@ class PerformanceScreen extends StatelessWidget {
     );
   }
 }
-            Future<void> main() async {
-  WidgetsFlutterBinding.ensureInitialized();
+            
+class BackendSettingsScreen extends StatefulWidget {
+  const BackendSettingsScreen({super.key});
 
-  await AiService.instance.initialize();
-  await BrainSearch.load();
+  @override
+  State<BackendSettingsScreen> createState() =>
+      _BackendSettingsScreenState();
+}
 
-  runApp(const MTRDFApp());
+class _BackendSettingsScreenState
+    extends State<BackendSettingsScreen> {
+  late final TextEditingController _urlController;
+
+  bool _saving = false;
+  bool _testing = false;
+  String _status = 'Connection has not been tested.';
+  bool? _connected;
+
+  @override
+  void initState() {
+    super.initState();
+    _urlController = TextEditingController(
+      text: AiService.instance.baseUrl,
+    );
+  }
+
+  @override
+  void dispose() {
+    _urlController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _saveUrl() async {
+    setState(() {
+      _saving = true;
+      _status = 'Saving backend address...';
+      _connected = null;
+    });
+
+    try {
+      await AiService.instance.saveBaseUrl(_urlController.text);
+
+      if (!mounted) return;
+
+      setState(() {
+        _status = 'Backend address saved.';
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('MTRDF AI backend address saved.'),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+
+      setState(() {
+        _status = error.toString().replaceFirst('Exception: ', '');
+      });
+    } finally {
+      if (mounted) {
+        setState(() => _saving = false);
+      }
+    }
+  }
+
+  Future<void> _testConnection() async {
+    setState(() {
+      _testing = true;
+      _status = 'Testing connection to MTRDF AI...';
+      _connected = null;
+    });
+
+    try {
+      final result = await AiService.instance.checkConnection();
+
+      if (!mounted) return;
+
+      setState(() {
+        _connected = true;
+        _status =
+            'Connected successfully. '
+            'Service: ${result['service'] ?? 'MTRDF AI'}'
+            ' | Version: ${result['version'] ?? 'Unknown'}'
+            ' | Model: ${result['model'] ?? 'Unknown'}';
+      });
+    } catch (error) {
+      if (!mounted) return;
+
+      setState(() {
+        _connected = false;
+        _status = error.toString().replaceFirst('Exception: ', '');
+      });
+    } finally {
+      if (mounted) {
+        setState(() => _testing = false);
+      }
+    }
+  }
+
+  Future<void> _removeUrl() async {
+    await AiService.instance.clearBaseUrl();
+
+    if (!mounted) return;
+
+    _urlController.clear();
+
+    setState(() {
+      _connected = null;
+      _status = 'Backend address removed. Offline mode remains available.';
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('AI Connection'),
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          const Icon(
+            Icons.cloud_sync,
+            size: 64,
+          ),
+          const SizedBox(height: 12),
+          Text(
+            'Connect MTRDF AI to its online research engine',
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+          const SizedBox(height: 10),
+          const Text(
+            'Enter the URL of your deployed Node.js backend. '
+            'The application will use this server to access OpenAI. '
+            'Your offline document library remains available.',
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 24),
+          TextField(
+            controller: _urlController,
+            keyboardType: TextInputType.url,
+            decoration: const InputDecoration(
+              labelText: 'Backend URL',
+              hintText: 'https://your-backend.onrender.com',
+              border: OutlineInputBorder(),
+              prefixIcon: Icon(Icons.link),
+            ),
+          ),
+          const SizedBox(height: 16),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              onPressed: _saving ? null : _saveUrl,
+              icon: const Icon(Icons.save),
+              label: Text(_saving ? 'Saving...' : 'Save backend URL'),
+            ),
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: _testing ? null : _testConnection,
+              icon: const Icon(Icons.wifi_tethering),
+              label: Text(
+                _testing ? 'Testing...' : 'Test connection',
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          TextButton.icon(
+            onPressed: _removeUrl,
+            icon: const Icon(Icons.delete_outline),
+            label: const Text('Remove backend URL'),
+          ),
+          const SizedBox(height: 20),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Connection status',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Icon(
+                        _connected == true
+                            ? Icons.check_circle
+                            : _connected == false
+                                ? Icons.error
+                                : Icons.info_outline,
+                        color: _connected == true
+                            ? Colors.green
+                            : _connected == false
+                                ? Colors.red
+                                : null,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text(_status)),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          const Text(
+            'Security: Never enter your OpenAI API key here. '
+            'The key belongs in the private environment variables '
+            'of your Node.js hosting service.',
+            style: TextStyle(fontSize: 12),
+          ),
+        ],
+      ),
+    );
+  }
 }

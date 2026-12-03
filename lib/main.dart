@@ -38,7 +38,8 @@ String extractPdfText(List<int> bytes) {
   try {
     document = PdfDocument(inputBytes: bytes);
     return PdfTextExtractor(document).extractText().trim();
-  } catch (_) {
+  } catch (error) {
+    debugPrint('PDF extraction error: $error');
     return '';
   } finally {
     document?.dispose();
@@ -60,25 +61,27 @@ String extractDocxText(List<int> bytes) {
     final archive = ZipDecoder().decodeBytes(bytes);
 
     for (final file in archive) {
-      if (file.name == 'word/document.xml') {
-        final xml = utf8.decode(
-          file.content as List<int>,
-          allowMalformed: true,
-        );
+      if (file.name != 'word/document.xml') continue;
 
-        final formatted = xml
-            .replaceAll(RegExp(r'<w:tab[^>]*/>'), ' ')
-            .replaceAll(RegExp(r'</w:p>'), '\n')
-            .replaceAll(RegExp(r'<w:br[^>]*/>'), '\n')
-            .replaceAll(RegExp(r'<[^>]+>'), ' ');
+      final xml = utf8.decode(
+        file.content as List<int>,
+        allowMalformed: true,
+      );
 
-        return decodeXml(formatted)
-            .replaceAll(RegExp(r'[ \t]+'), ' ')
-            .replaceAll(RegExp(r'\n\s*\n+'), '\n\n')
-            .trim();
-      }
+      final formatted = xml
+          .replaceAll(RegExp(r'<w:tab[^>]*/>'), ' ')
+          .replaceAll(RegExp(r'</w:p>'), '\n')
+          .replaceAll(RegExp(r'<w:br[^>]*/>'), '\n')
+          .replaceAll(RegExp(r'<[^>]+>'), ' ');
+
+      return decodeXml(formatted)
+          .replaceAll(RegExp(r'[ \t]+'), ' ')
+          .replaceAll(RegExp(r'\n\s*\n+'), '\n\n')
+          .trim();
     }
-  } catch (_) {}
+  } catch (error) {
+    debugPrint('DOCX extraction error: $error');
+  }
 
   return '';
 }
@@ -198,7 +201,7 @@ class BrainSearch {
   static int get chunkCount => _chunks.length;
 
   static int get totalCharacters =>
-      _documents.fold(0, (sum, document) => sum + document.text.length);
+      _documents.fold(0, (sum, item) => sum + item.text.length);
 
   static List<BrainDocument> get documents =>
       List.unmodifiable(_documents);
@@ -206,16 +209,16 @@ class BrainSearch {
   static List<BrainChunk> get chunks => List.unmodifiable(_chunks);
 
   static Future<File> _databaseFile() async {
-    final dir = await getApplicationDocumentsDirectory();
-    return File('${dir.path}/mtrdf_library_v18.json');
+    final directory = await getApplicationDocumentsDirectory();
+    return File('${directory.path}/mtrdf_library_v18.json');
   }
 
   static Future<File> _brainFile() async {
-    final dir = await getApplicationDocumentsDirectory();
-    return File('${dir.path}/brain.json');
+    final directory = await getApplicationDocumentsDirectory();
+    return File('${directory.path}/brain.json');
   }
 
-  // LOAD AND SAVE
+  // LOAD DATABASE
 
   static Future<void> load() async {
     if (isLoaded) return;
@@ -227,24 +230,25 @@ class BrainSearch {
         final decoded = jsonDecode(await file.readAsString());
 
         if (decoded is List) {
-          _documents.clear();
-
-          _documents.addAll(
-            decoded.whereType<Map>().map(
-                  (item) => BrainDocument.fromJson(
-                    Map<String, dynamic>.from(item),
+          _documents
+            ..clear()
+            ..addAll(
+              decoded.whereType<Map>().map(
+                    (item) => BrainDocument.fromJson(
+                      Map<String, dynamic>.from(item),
+                    ),
                   ),
-                ),
-          );
+            );
         }
       }
-    } catch (_) {}
+    } catch (error) {
+      debugPrint('Database loading error: $error');
+    }
 
-    // Recover the older organized database if necessary.
+    // Recover the previous V17 database if V18 is empty.
     if (_documents.isEmpty) {
       try {
         final directory = await getApplicationDocumentsDirectory();
-
         final oldFile = File(
           '${directory.path}/mtrdf_library_v17.json',
         );
@@ -262,7 +266,9 @@ class BrainSearch {
             );
           }
         }
-      } catch (_) {}
+      } catch (error) {
+        debugPrint('Legacy database recovery error: $error');
+      }
     }
 
     await loadBrain();
@@ -283,17 +289,19 @@ class BrainSearch {
       final decoded = jsonDecode(await file.readAsString());
 
       if (decoded is List) {
-        _chunks.clear();
-
-        _chunks.addAll(
-          decoded.whereType<Map>().map(
-                (item) => BrainChunk.fromJson(
-                  Map<String, dynamic>.from(item),
+        _chunks
+          ..clear()
+          ..addAll(
+            decoded.whereType<Map>().map(
+                  (item) => BrainChunk.fromJson(
+                    Map<String, dynamic>.from(item),
+                  ),
                 ),
-              ),
-        );
+          );
       }
-    } catch (_) {}
+    } catch (error) {
+      debugPrint('Brain loading error: $error');
+    }
   }
 
   static Future<void> saveDocuments() async {
@@ -303,7 +311,9 @@ class BrainSearch {
       await file.writeAsString(
         jsonEncode(_documents.map((item) => item.toJson()).toList()),
       );
-    } catch (_) {}
+    } catch (error) {
+      debugPrint('Document saving error: $error');
+    }
   }
 
   static Future<void> saveBrain() async {
@@ -313,7 +323,9 @@ class BrainSearch {
       await file.writeAsString(
         jsonEncode(_chunks.map((item) => item.toJson()).toList()),
       );
-    } catch (_) {}
+    } catch (error) {
+      debugPrint('Brain saving error: $error');
+    }
   }
 
   static Future<void> save() async {
@@ -325,18 +337,17 @@ class BrainSearch {
 
   static List<BrainChunk> makeChunks(BrainDocument document) {
     final output = <BrainChunk>[];
-
     final text = document.text.replaceAll(RegExp(r'\s+'), ' ').trim();
 
     if (text.isEmpty) return output;
 
-    const size = 900;
-    const overlap = 150;
+    const int chunkSize = 900;
+    const int overlap = 150;
 
     int start = 0;
 
     while (start < text.length) {
-      int end = (start + size).clamp(0, text.length).toInt();
+      int end = (start + chunkSize).clamp(0, text.length).toInt();
 
       if (end < text.length) {
         final boundary = text.lastIndexOf('. ', end);
@@ -369,7 +380,7 @@ class BrainSearch {
   }
 
   static Future<void> rebuildBrainAndSave() async {
-    // Preserve recovered passages not represented by documents.
+    // Keep recovered passages not represented by imported documents.
     final recovered = _chunks.where((chunk) {
       return !_documents.any(
         (document) => document.name == chunk.docName,
@@ -414,7 +425,6 @@ class BrainSearch {
       if (bytes == null || bytes.isEmpty) return false;
 
       final name = picked.name.toLowerCase();
-
       String extracted;
 
       if (name.endsWith('.pdf')) {
@@ -452,7 +462,8 @@ class BrainSearch {
       await save();
 
       return true;
-    } catch (_) {
+    } catch (error) {
+      debugPrint('Document import error: $error');
       return false;
     }
   }
@@ -485,7 +496,7 @@ class BrainSearch {
       if (decoded is! List) return 0;
 
       int added = 0;
-      final existing = _chunks.map((chunk) => chunk.text).toSet();
+      final existing = _chunks.map((item) => item.text).toSet();
 
       for (final item in decoded.whereType<Map>()) {
         final chunk = BrainChunk.fromJson(
@@ -501,9 +512,9 @@ class BrainSearch {
       }
 
       await saveBrain();
-
       return added;
-    } catch (_) {
+    } catch (error) {
+      debugPrint('Brain import error: $error');
       return 0;
     }
   }
@@ -597,19 +608,23 @@ class BrainSearch {
       }
     }
 
-    // Search document paragraphs if no chunk results exist.
+    // Search paragraphs when no chunk results are available.
     if (candidates.isEmpty) {
       for (final document in _documents) {
         if (subject != 'All' && document.subject != subject) continue;
         if (classLevel != 'All' &&
-            document.classLevel != classLevel) continue;
+            document.classLevel != classLevel) {
+          continue;
+        }
         if (curriculum != 'All' &&
-            document.curriculum != curriculum) continue;
+            document.curriculum != curriculum) {
+          continue;
+        }
 
         final paragraphs = document.text
             .split(RegExp(r'\n+|(?<=[.!?])\s+'))
-            .map((paragraph) => paragraph.trim())
-            .where((paragraph) => paragraph.length >= 25);
+            .map((item) => item.trim())
+            .where((item) => item.length >= 25);
 
         for (final paragraph in paragraphs) {
           final lower = paragraph.toLowerCase();
@@ -1072,9 +1087,7 @@ class TeacherHome extends StatelessWidget {
                 applicationVersion: appVersion,
                 children: const [
                   Text('Academic research and teaching assistant.'),
-                  Text(
-                    'Hybrid online AI and offline document retrieval.',
-                  ),
+                  Text('Hybrid online AI and offline document retrieval.'),
                 ],
               );
             },
@@ -1198,7 +1211,6 @@ class _UploadScreenState extends State<UploadScreen> {
 
     setState(() {
       importing = false;
-
       status = success
           ? '''
 Successfully imported: ${BrainSearch.lastPickedName}
@@ -1223,7 +1235,6 @@ Brain: ${BrainSearch.chunkCount} passages.
 
     setState(() {
       importing = false;
-
       status = '''
 Recovery completed.
 
@@ -1248,9 +1259,9 @@ Total brain passages: ${BrainSearch.chunkCount}
       ),
       items: values
           .map(
-            (value) => DropdownMenuItem(
-              value: value,
-              child: Text(value),
+            (item) => DropdownMenuItem(
+              value: item,
+              child: Text(item),
             ),
           )
           .toList(),
@@ -1469,8 +1480,7 @@ class _AIResearchScreenState extends State<AIResearchScreen> {
                   const SizedBox(height: 8),
                   if (!onlineReady)
                     const Text(
-                      'You can still search your offline documents. '
-                      'Configure the backend to enable online AI.',
+                      'You can still search your offline documents. Configure the backend to enable online AI.',
                       style: TextStyle(color: Colors.deepOrange),
                     ),
                 ],
@@ -1555,11 +1565,9 @@ class _AskScreenState extends State<AskScreen> {
   final instructionController = TextEditingController();
 
   String answer = 'Enter a question and tap ASK MTRDF AI.';
-
   String subject = 'All';
   String classLevel = 'All';
   String curriculum = 'All';
-
   String responseMode = 'Not started';
 
   bool loading = false;
@@ -1584,7 +1592,7 @@ class _AskScreenState extends State<AskScreen> {
     });
 
     try {
-      // STEP 1: SEARCH THE EXISTING OFFLINE LIBRARY.
+      // 1. SEARCH THE OFFLINE LIBRARY FIRST.
 
       final results = BrainSearch.search(
         question,
@@ -1609,7 +1617,7 @@ Passage: ${item.text}
 ''';
       }).join('\n');
 
-      // STEP 2: PREPARE CONTEXT FOR ONLINE AI.
+      // 2. BUILD THE ONLINE AI CONTEXT.
 
       final instructions = instructionController.text.trim();
 
@@ -1621,21 +1629,29 @@ Class level: $classLevel
 Curriculum: $curriculum
 
 Requested answer style or additional instructions:
-${instructions.isEmpty ? 'Follow the user's question and requested format.' : instructions}
+${instructions.isEmpty ? "Follow the user's question and requested format." : instructions}
 
 TASK:
 ${widget.title}
 
 RETRIEVED OFFLINE LIBRARY PASSAGES:
-${sourceEvidence.isEmpty ? 'No matching passages were found in the offline library. Answer the user's question using general knowledge where appropriate, and do not pretend that a library source was found.' : sourceEvidence}
+${sourceEvidence.isEmpty ? "No matching passages were found in the offline library. Answer the user's question using general knowledge where appropriate, and do not pretend that a library source was found." : sourceEvidence}
+
+ANSWERING GUIDANCE:
+Use CK (Content Knowledge), CU (Conceptual Understanding), and AP (Application) where appropriate.
+For Ugandan secondary school examination tasks, use clear, well-developed, relevant points.
+Distinguish information from the supplied passages from general knowledge.
+Do not invent citations or claim that an unsupported example came from a supplied document.
 ''';
 
-      // STEP 3: TRY OPENAI THROUGH THE NODE.JS BACKEND.
+      // 3. TRY ONLINE AI THROUGH THE NODE.JS BACKEND.
 
       if (useOnline && AiService.instance.isConfigured) {
         try {
-          final messages = [
-            ...conversation,
+          final messages = <Map<String, String>>[
+            ...conversation.map(
+              (item) => Map<String, String>.from(item),
+            ),
             userMessage,
           ];
 
@@ -1664,11 +1680,11 @@ ${sourceEvidence.isEmpty ? 'No matching passages were found in the offline libra
 
           return;
         } catch (error) {
-          debugPrint('Online AI failed: $error');
+          debugPrint('Online AI request failed: $error');
         }
       }
 
-      // STEP 4: AUTOMATIC OFFLINE FALLBACK.
+      // 4. FALL BACK TO THE OFFLINE RESEARCH ENGINE.
 
       final reason = !useOnline
           ? 'Online AI was switched off.'
@@ -1693,7 +1709,7 @@ Note: This response was generated from your local document library. It is not an
         conversation.add(userMessage);
         conversation.add({
           'role': 'assistant',
-          'content': offlineAnswer,
+          'content': fallback,
         });
 
         while (conversation.length > 20) {
@@ -1724,6 +1740,16 @@ Note: This response was generated from your local document library. It is not an
       answer = 'Enter a question and tap ASK MTRDF AI.';
       responseMode = 'Not started';
     });
+  }
+
+  Future<void> copyAnswer() async {
+    await Clipboard.setData(ClipboardData(text: answer));
+
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Answer copied.')),
+    );
   }
 
   @override
@@ -1829,13 +1855,7 @@ Note: This response was generated from your local document library. It is not an
                 child: filter(
                   'Curriculum',
                   curriculum,
-                  [
-                    'All',
-                    'CBC',
-                    'UNEB',
-                    'UACE',
-                    'General',
-                  ],
+                  ['All', 'CBC', 'UNEB', 'UACE', 'General'],
                   (value) => setState(() => curriculum = value!),
                 ),
               ),
@@ -1859,9 +1879,7 @@ Note: This response was generated from your local document library. It is not an
               value: useOnline,
               onChanged: loading
                   ? null
-                  : (value) {
-                      setState(() => useOnline = value);
-                    },
+                  : (value) => setState(() => useOnline = value),
               secondary: const Icon(
                 Icons.cloud_sync,
                 color: brandBlue,
@@ -1900,17 +1918,7 @@ Note: This response was generated from your local document library. It is not an
           Row(
             children: [
               TextButton.icon(
-                onPressed: () {
-                  Clipboard.setData(
-                    ClipboardData(text: answer),
-                  );
-
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Answer copied.'),
-                    ),
-                  );
-                },
+                onPressed: copyAnswer,
                 icon: const Icon(Icons.copy),
                 label: const Text('Copy'),
               ),
@@ -1969,9 +1977,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
   @override
   Widget build(BuildContext context) {
     final docs = BrainSearch.documents.where((document) {
-      return document.name.toLowerCase().contains(search.toLowerCase()) ||
-          document.subject.toLowerCase().contains(search.toLowerCase()) ||
-          document.classLevel.toLowerCase().contains(search.toLowerCase());
+      final query = search.toLowerCase();
+
+      return document.name.toLowerCase().contains(query) ||
+          document.subject.toLowerCase().contains(query) ||
+          document.classLevel.toLowerCase().contains(query);
     }).toList();
 
     return Scaffold(
@@ -2302,7 +2312,6 @@ class _BackendSettingsScreenState
     });
 
     try {
-      // Save the address currently entered before testing it.
       await AiService.instance.saveBaseUrl(_urlController.text);
 
       final result = await AiService.instance.checkConnection();
@@ -2405,7 +2414,7 @@ class _BackendSettingsScreenState
           ),
           const SizedBox(height: 10),
           TextButton.icon(
-            onPressed: _removeUrl,
+            onPressed: (_saving || _testing) ? null : _removeUrl,
             icon: const Icon(Icons.delete_outline),
             label: const Text('Remove backend URL'),
           ),

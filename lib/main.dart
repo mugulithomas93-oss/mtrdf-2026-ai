@@ -1,4 +1,4 @@
-import 'ai_service.dart';
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -7,12 +7,17 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:syncfusion_flutter_pdf/pdf.dart';
+
+import 'ai_service.dart';
 
 const Color brandBlue = Color(0xFF1A4B8A);
 const Color pageColor = Color(0xFFF4F7FB);
 const String appVersion = '19.0';
+
+// ============================================================
+// APPLICATION STARTUP
+// ============================================================
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -29,6 +34,7 @@ Future<void> main() async {
 
 String extractPdfText(List<int> bytes) {
   PdfDocument? document;
+
   try {
     document = PdfDocument(inputBytes: bytes);
     return PdfTextExtractor(document).extractText().trim();
@@ -192,7 +198,7 @@ class BrainSearch {
   static int get chunkCount => _chunks.length;
 
   static int get totalCharacters =>
-      _documents.fold(0, (sum, d) => sum + d.text.length);
+      _documents.fold(0, (sum, document) => sum + document.text.length);
 
   static List<BrainDocument> get documents =>
       List.unmodifiable(_documents);
@@ -225,8 +231,8 @@ class BrainSearch {
 
           _documents.addAll(
             decoded.whereType<Map>().map(
-                  (e) => BrainDocument.fromJson(
-                    Map<String, dynamic>.from(e),
+                  (item) => BrainDocument.fromJson(
+                    Map<String, dynamic>.from(item),
                   ),
                 ),
           );
@@ -234,11 +240,13 @@ class BrainSearch {
       }
     } catch (_) {}
 
-    // Recover older organized database.
+    // Recover the older organized database if necessary.
     if (_documents.isEmpty) {
       try {
+        final directory = await getApplicationDocumentsDirectory();
+
         final oldFile = File(
-          '${(await getApplicationDocumentsDirectory()).path}/mtrdf_library_v17.json',
+          '${directory.path}/mtrdf_library_v17.json',
         );
 
         if (await oldFile.exists()) {
@@ -247,8 +255,8 @@ class BrainSearch {
           if (decoded is List) {
             _documents.addAll(
               decoded.whereType<Map>().map(
-                    (e) => BrainDocument.fromJson(
-                      Map<String, dynamic>.from(e),
+                    (item) => BrainDocument.fromJson(
+                      Map<String, dynamic>.from(item),
                     ),
                   ),
             );
@@ -279,8 +287,8 @@ class BrainSearch {
 
         _chunks.addAll(
           decoded.whereType<Map>().map(
-                (e) => BrainChunk.fromJson(
-                  Map<String, dynamic>.from(e),
+                (item) => BrainChunk.fromJson(
+                  Map<String, dynamic>.from(item),
                 ),
               ),
         );
@@ -293,7 +301,7 @@ class BrainSearch {
       final file = await _databaseFile();
 
       await file.writeAsString(
-        jsonEncode(_documents.map((d) => d.toJson()).toList()),
+        jsonEncode(_documents.map((item) => item.toJson()).toList()),
       );
     } catch (_) {}
   }
@@ -303,7 +311,7 @@ class BrainSearch {
       final file = await _brainFile();
 
       await file.writeAsString(
-        jsonEncode(_chunks.map((c) => c.toJson()).toList()),
+        jsonEncode(_chunks.map((item) => item.toJson()).toList()),
       );
     } catch (_) {}
   }
@@ -315,10 +323,10 @@ class BrainSearch {
 
   // TEXT CHUNKING
 
-  static List<BrainChunk> makeChunks(BrainDocument doc) {
+  static List<BrainChunk> makeChunks(BrainDocument document) {
     final output = <BrainChunk>[];
 
-    final text = doc.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final text = document.text.replaceAll(RegExp(r'\s+'), ' ').trim();
 
     if (text.isEmpty) return output;
 
@@ -328,7 +336,6 @@ class BrainSearch {
     int start = 0;
 
     while (start < text.length) {
-      // CORRECTION: Explicitly convert clamp result to int.
       int end = (start + size).clamp(0, text.length).toInt();
 
       if (end < text.length) {
@@ -344,10 +351,10 @@ class BrainSearch {
       if (content.length >= 35) {
         output.add(
           BrainChunk(
-            docName: doc.name,
-            subject: doc.subject,
-            classLevel: doc.classLevel,
-            curriculum: doc.curriculum,
+            docName: document.name,
+            subject: document.subject,
+            classLevel: document.classLevel,
+            curriculum: document.curriculum,
             text: content,
           ),
         );
@@ -364,15 +371,17 @@ class BrainSearch {
   static Future<void> rebuildBrainAndSave() async {
     // Preserve recovered passages not represented by documents.
     final recovered = _chunks.where((chunk) {
-      return !_documents.any((doc) => doc.name == chunk.docName);
+      return !_documents.any(
+        (document) => document.name == chunk.docName,
+      );
     }).toList();
 
     _chunks
       ..clear()
       ..addAll(recovered);
 
-    for (final doc in _documents) {
-      _chunks.addAll(makeChunks(doc));
+    for (final document in _documents) {
+      _chunks.addAll(makeChunks(document));
     }
 
     await saveBrain();
@@ -421,12 +430,13 @@ class BrainSearch {
       if (extracted.trim().length < 30) return false;
 
       final duplicate = _documents.any(
-        (d) => d.name == picked.name && d.text == extracted,
+        (document) =>
+            document.name == picked.name && document.text == extracted,
       );
 
       if (duplicate) return false;
 
-      final doc = BrainDocument(
+      final document = BrainDocument(
         id: DateTime.now().microsecondsSinceEpoch.toString(),
         name: picked.name,
         subject: subject,
@@ -436,8 +446,8 @@ class BrainSearch {
         importedAt: DateTime.now(),
       );
 
-      _documents.add(doc);
-      _chunks.addAll(makeChunks(doc));
+      _documents.add(document);
+      _chunks.addAll(makeChunks(document));
 
       await save();
 
@@ -475,8 +485,7 @@ class BrainSearch {
       if (decoded is! List) return 0;
 
       int added = 0;
-
-      final existing = _chunks.map((c) => c.text).toSet();
+      final existing = _chunks.map((chunk) => chunk.text).toSet();
 
       for (final item in decoded.whereType<Map>()) {
         final chunk = BrainChunk.fromJson(
@@ -484,7 +493,6 @@ class BrainSearch {
         );
 
         if (chunk.text.trim().length < 35) continue;
-
         if (existing.contains(chunk.text)) continue;
 
         _chunks.add(chunk);
@@ -503,13 +511,13 @@ class BrainSearch {
   // DELETE DOCUMENT
 
   static Future<void> deleteDocument(String id) async {
-    final matching = _documents.where((d) => d.id == id).toList();
+    final matching = _documents.where((item) => item.id == id).toList();
 
-    _documents.removeWhere((d) => d.id == id);
+    _documents.removeWhere((item) => item.id == id);
 
     if (matching.isNotEmpty) {
       final name = matching.first.name;
-      _chunks.removeWhere((c) => c.docName == name);
+      _chunks.removeWhere((chunk) => chunk.docName == name);
     }
 
     await save();
@@ -527,7 +535,6 @@ class BrainSearch {
     'between', 'importance', 'causes', 'effects', 'ways',
     'measures', 'control', 'controlling', 'account',
     'contribution', 'positive', 'negative', 'following',
-    // CORRECTION: 'describe' is not repeated.
     'above', 'below', 'briefly',
   };
 
@@ -555,19 +562,14 @@ class BrainSearch {
     if (words.isEmpty) return [];
 
     final query = question.toLowerCase().trim();
-
     final candidates = <SearchPassage>[];
 
     for (final chunk in _chunks) {
       if (subject != 'All' && chunk.subject != subject) continue;
       if (classLevel != 'All' && chunk.classLevel != classLevel) continue;
-
-      if (curriculum != 'All' && chunk.curriculum != curriculum) {
-        continue;
-      }
+      if (curriculum != 'All' && chunk.curriculum != curriculum) continue;
 
       final lower = chunk.text.toLowerCase();
-
       int score = 0;
 
       for (final word in words) {
@@ -595,23 +597,22 @@ class BrainSearch {
       }
     }
 
-    // Search document text if no chunk results exist.
+    // Search document paragraphs if no chunk results exist.
     if (candidates.isEmpty) {
-      for (final doc in _documents) {
-        if (subject != 'All' && doc.subject != subject) continue;
-        if (classLevel != 'All' && doc.classLevel != classLevel) continue;
-        if (curriculum != 'All' && doc.curriculum != curriculum) {
-          continue;
-        }
+      for (final document in _documents) {
+        if (subject != 'All' && document.subject != subject) continue;
+        if (classLevel != 'All' &&
+            document.classLevel != classLevel) continue;
+        if (curriculum != 'All' &&
+            document.curriculum != curriculum) continue;
 
-        final paragraphs = doc.text
+        final paragraphs = document.text
             .split(RegExp(r'\n+|(?<=[.!?])\s+'))
-            .map((p) => p.trim())
-            .where((p) => p.length >= 25);
+            .map((paragraph) => paragraph.trim())
+            .where((paragraph) => paragraph.length >= 25);
 
         for (final paragraph in paragraphs) {
           final lower = paragraph.toLowerCase();
-
           int score = 0;
 
           for (final word in words) {
@@ -625,9 +626,9 @@ class BrainSearch {
           if (score > 0) {
             candidates.add(
               SearchPassage(
-                documentName: doc.name,
-                subject: doc.subject,
-                classLevel: doc.classLevel,
+                documentName: document.name,
+                subject: document.subject,
+                classLevel: document.classLevel,
                 text: paragraph,
                 score: score,
               ),
@@ -639,7 +640,6 @@ class BrainSearch {
 
     candidates.sort((a, b) => b.score.compareTo(a.score));
 
-    // Remove duplicate passages.
     final seen = <String>{};
     final unique = <SearchPassage>[];
 
@@ -647,14 +647,13 @@ class BrainSearch {
       final key = item.text.toLowerCase().trim();
 
       if (seen.add(key)) unique.add(item);
-
       if (unique.length >= limit) break;
     }
 
     return unique;
   }
 
-  // SOURCE-BASED ANSWER ORGANIZER
+  // SOURCE-BASED OFFLINE ANSWER
 
   static String buildDirectAnswer(
     String question,
@@ -662,8 +661,8 @@ class BrainSearch {
   ) {
     if (results.isEmpty) {
       return '''
-MTRDF - 2026 AI
-SOURCE-BASED RESEARCH RESPONSE
+MTRDF AI 19.0
+OFFLINE SOURCE-BASED RESEARCH
 
 Question: $question
 
@@ -682,7 +681,6 @@ Brain: $chunkCount passages
     }
 
     final words = keywords(question);
-
     final sentenceSet = <String>{};
     final relevantSentences = <String>[];
 
@@ -720,21 +718,20 @@ Brain: $chunkCount passages
     }
 
     final isDefinition = question.toLowerCase().contains('define');
-
     final output = StringBuffer();
 
-    output.writeln('MTRDF - 2026 AI');
-    output.writeln('SOURCE-BASED RESEARCH RESPONSE');
-    output.writeln('');
+    output.writeln('MTRDF AI 19.0');
+    output.writeln('OFFLINE SOURCE-BASED RESEARCH');
+    output.writeln();
     output.writeln('Question: $question');
-    output.writeln('');
+    output.writeln();
 
     if (isDefinition) {
       final definition = relevantSentences.firstWhere(
-        (s) => RegExp(
+        (sentence) => RegExp(
           r'\b(is defined as|refers to|is the process|is a process|means)\b',
           caseSensitive: false,
-        ).hasMatch(s),
+        ).hasMatch(sentence),
         orElse: () => '',
       );
 
@@ -748,7 +745,7 @@ Brain: $chunkCount passages
         );
       }
 
-      output.writeln('');
+      output.writeln();
       output.writeln('CU - CONCEPTUAL UNDERSTANDING');
 
       for (final sentence in relevantSentences) {
@@ -756,49 +753,46 @@ Brain: $chunkCount passages
         output.writeln('• $sentence');
       }
 
-      output.writeln('');
+      output.writeln();
       output.writeln('AP - APPLICATION');
-
       output.writeln(
-        'Use a relevant geographical example from the textbook or a verified local case to demonstrate the concept. The retrieved passages should be checked for a specific example before one is attributed to the source.',
+        'Use a relevant example from the textbook or a verified local case. Check the source before attributing a specific example to it.',
       );
     } else {
       output.writeln('RELEVANT INFORMATION RETRIEVED');
 
       for (int i = 0; i < relevantSentences.length; i++) {
-        output.writeln('');
+        output.writeln();
         output.writeln('${i + 1}. ${relevantSentences[i]}');
       }
 
-      output.writeln('');
+      output.writeln();
       output.writeln('MTRDF ANSWER ORGANIZATION GUIDE');
-      output.writeln('');
+      output.writeln();
       output.writeln('CK - Content Knowledge:');
-      output.writeln(
-        'Identify the correct geographical or historical concept.',
-      );
-      output.writeln('');
+      output.writeln('Identify the correct concept.');
+      output.writeln();
       output.writeln('CU - Conceptual Understanding:');
       output.writeln(
-        'Explain how and why the concept occurs, using the retrieved evidence.',
+        'Explain how and why the concept occurs, using retrieved evidence.',
       );
-      output.writeln('');
+      output.writeln();
       output.writeln('AP - Application:');
       output.writeln(
-        'Apply the explanation to an appropriate example, location or practical situation. Verify the example against your source.',
+        'Apply the explanation to an appropriate example, location or practical situation.',
       );
     }
 
-    output.writeln('');
+    output.writeln();
     output.writeln('SOURCE REFERENCES');
 
-    final sourceNames = results.map((r) => r.documentName).toSet();
+    final sourceNames = results.map((item) => item.documentName).toSet();
 
     for (final name in sourceNames) {
       output.writeln('• $name');
     }
 
-    output.writeln('');
+    output.writeln();
     output.writeln('Library: $documentCount documents');
     output.writeln('Brain: $chunkCount passages');
 
@@ -807,7 +801,7 @@ Brain: $chunkCount passages
 }
 
 // ============================================================
-// APPLICATION
+// MAIN APPLICATION
 // ============================================================
 
 class MTRDFApp extends StatelessWidget {
@@ -827,8 +821,6 @@ class MTRDFApp extends StatelessWidget {
           foregroundColor: Colors.white,
           centerTitle: false,
         ),
-
-        // CORRECTION: CardTheme for Flutter 3.22.
         cardTheme: CardTheme(
           color: const Color(0xFFF4F3FA),
           elevation: 1,
@@ -836,7 +828,6 @@ class MTRDFApp extends StatelessWidget {
             borderRadius: BorderRadius.circular(18),
           ),
         ),
-
         inputDecorationTheme: const InputDecorationTheme(
           filled: true,
           fillColor: Colors.white,
@@ -880,7 +871,9 @@ class _LoginScreenState extends State<LoginScreen> {
     }
 
     if (pass.length < 4) {
-      setState(() => error = 'Password must contain at least 4 characters.');
+      setState(
+        () => error = 'Password must contain at least 4 characters.',
+      );
       return;
     }
 
@@ -996,7 +989,10 @@ class _LoginScreenState extends State<LoginScreen> {
                   const Text(
                     'Demo login only. Secure authentication is required before public release.',
                     textAlign: TextAlign.center,
-                    style: TextStyle(color: Colors.deepOrange, fontSize: 12),
+                    style: TextStyle(
+                      color: Colors.deepOrange,
+                      fontSize: 12,
+                    ),
                   ),
                 ],
               ),
@@ -1050,7 +1046,10 @@ class TeacherHome extends StatelessWidget {
               const SizedBox(height: 5),
               Text(
                 subtitle,
-                style: const TextStyle(color: Colors.black54, fontSize: 12),
+                style: const TextStyle(
+                  color: Colors.black54,
+                  fontSize: 12,
+                ),
               ),
             ],
           ),
@@ -1073,7 +1072,9 @@ class TeacherHome extends StatelessWidget {
                 applicationVersion: appVersion,
                 children: const [
                   Text('Academic research and teaching assistant.'),
-                  Text('Offline document retrieval and source-based answers.'),
+                  Text(
+                    'Hybrid online AI and offline document retrieval.',
+                  ),
                 ],
               );
             },
@@ -1126,7 +1127,7 @@ class TeacherHome extends StatelessWidget {
               Icons.search,
               Colors.red,
               'AI Research',
-              'Search your own books offline',
+              'Online AI and offline library research',
               const AIResearchScreen(title: 'AI Research Studio'),
             ),
             homeCard(
@@ -1144,6 +1145,14 @@ class TeacherHome extends StatelessWidget {
               'Performance Tracker',
               'Assessment planning',
               const PerformanceScreen(),
+            ),
+            homeCard(
+              context,
+              Icons.cloud_sync,
+              Colors.deepPurple,
+              'AI Connection',
+              'Configure and test online AI',
+              const BackendSettingsScreen(),
             ),
           ],
         ),
@@ -1238,7 +1247,12 @@ Total brain passages: ${BrainSearch.chunkCount}
         border: const OutlineInputBorder(),
       ),
       items: values
-          .map((v) => DropdownMenuItem(value: v, child: Text(v)))
+          .map(
+            (value) => DropdownMenuItem(
+              value: value,
+              child: Text(value),
+            ),
+          )
           .toList(),
       onChanged: importing ? null : onChanged,
     );
@@ -1269,7 +1283,7 @@ Total brain passages: ${BrainSearch.chunkCount}
                     'Class level',
                     classLevel,
                     ['S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'General'],
-                    (v) => setState(() => classLevel = v!),
+                    (value) => setState(() => classLevel = value!),
                   ),
                   const SizedBox(height: 14),
                   dropdown(
@@ -1287,14 +1301,14 @@ Total brain passages: ${BrainSearch.chunkCount}
                       'Mathematics',
                       'General',
                     ],
-                    (v) => setState(() => subject = v!),
+                    (value) => setState(() => subject = value!),
                   ),
                   const SizedBox(height: 14),
                   dropdown(
                     'Curriculum / examination',
                     curriculum,
                     ['CBC', 'UNEB', 'UACE', 'General'],
-                    (v) => setState(() => curriculum = v!),
+                    (value) => setState(() => curriculum = value!),
                   ),
                 ],
               ),
@@ -1324,10 +1338,7 @@ Total brain passages: ${BrainSearch.chunkCount}
               color: Colors.blue.shade50,
               borderRadius: BorderRadius.circular(14),
             ),
-            child: Text(
-              status,
-              style: const TextStyle(fontSize: 15),
-            ),
+            child: Text(status),
           ),
           const SizedBox(height: 15),
           Card(
@@ -1355,7 +1366,7 @@ Total brain passages: ${BrainSearch.chunkCount}
 }
 
 // ============================================================
-// AI STUDIO AND AI RESEARCH
+// AI STUDIO AND RESEARCH TASKS
 // ============================================================
 
 class AIResearchScreen extends StatefulWidget {
@@ -1382,6 +1393,29 @@ class _AIResearchScreenState extends State<AIResearchScreen> {
     );
   }
 
+  Widget task(
+    IconData icon,
+    Color color,
+    String title,
+    String prompt,
+  ) {
+    return Card(
+      child: ListTile(
+        leading: CircleAvatar(
+          backgroundColor: color,
+          child: Icon(icon, color: Colors.white),
+        ),
+        title: Text(
+          title,
+          style: const TextStyle(fontWeight: FontWeight.bold),
+        ),
+        subtitle: Text(prompt),
+        trailing: const Icon(Icons.arrow_forward_ios, size: 16),
+        onTap: () => openQuestion(title, prompt),
+      ),
+    );
+  }
+
   @override
   void dispose() {
     searchController.dispose();
@@ -1390,6 +1424,8 @@ class _AIResearchScreenState extends State<AIResearchScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final onlineReady = AiService.instance.isConfigured;
+
     return Scaffold(
       appBar: AppBar(title: Text(widget.title)),
       body: ListView(
@@ -1419,43 +1455,86 @@ class _AIResearchScreenState extends State<AIResearchScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text(
-                    'OFFLINE RESEARCH STATUS',
+                    'HYBRID RESEARCH STATUS',
                     style: TextStyle(fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 8),
                   Text('Documents: ${BrainSearch.documentCount}'),
                   Text('Brain passages: ${BrainSearch.chunkCount}'),
-                  const Text('Mode: Offline source retrieval'),
+                  Text(
+                    onlineReady
+                        ? 'Mode: Online AI + offline library'
+                        : 'Mode: Offline only — configure AI Connection',
+                  ),
+                  const SizedBox(height: 8),
+                  if (!onlineReady)
+                    const Text(
+                      'You can still search your offline documents. '
+                      'Configure the backend to enable online AI.',
+                      style: TextStyle(color: Colors.deepOrange),
+                    ),
                 ],
               ),
             ),
           ),
           const SizedBox(height: 10),
           task(
-            context,
             Icons.description,
             Colors.blue,
             'Create Revision Notes',
-            'Summarize faulting',
+            'Create detailed revision notes on a topic',
           ),
           task(
-            context,
             Icons.book,
             Colors.green,
             'Create Lesson Plan',
-            'Create a Geography lesson plan on faulting',
+            'Create a structured lesson plan',
           ),
           task(
-            context,
             Icons.video_collection,
             Colors.orange,
             'Create Video Script',
-            'Create a teaching video script on faulting',
+            'Create an educational teaching video script',
           ),
           task(
-            context,
             Icons.quiz,
             Colors.red,
+            'Create UNEB Questions',
+            'Generate UNEB-style examination questions and answers',
+          ),
+          task(
+            Icons.assignment,
+            Colors.purple,
+            'Create a Test or Assessment',
+            'Prepare a classroom test with marking guide',
+          ),
+          task(
+            Icons.lightbulb_outline,
+            Colors.teal,
+            'Explain a Topic',
+            'Explain a difficult academic topic clearly',
+          ),
+          task(
+            Icons.compare_arrows,
+            Colors.indigo,
+            'Compare Concepts',
+            'Compare and contrast two concepts',
+          ),
+          task(
+            Icons.edit_note,
+            Colors.brown,
+            'Improve an Examination Answer',
+            'Assess and improve an examination response',
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ============================================================
+// HYBRID ASK SCREEN
+// ============================================================
 
 class AskScreen extends StatefulWidget {
   final String title;
@@ -1475,13 +1554,11 @@ class _AskScreenState extends State<AskScreen> {
   final controller = TextEditingController();
   final instructionController = TextEditingController();
 
-  String answer = 'Enter a question and tap ASK AI.';
+  String answer = 'Enter a question and tap ASK MTRDF AI.';
 
   String subject = 'All';
   String classLevel = 'All';
   String curriculum = 'All';
-
-  String answerStyle = 'Follow my instructions';
 
   String responseMode = 'Not started';
 
@@ -1506,128 +1583,146 @@ class _AskScreenState extends State<AskScreen> {
       responseMode = 'Processing';
     });
 
-    await Future<void>.delayed(
-      const Duration(milliseconds: 50),
-    );
+    try {
+      // STEP 1: SEARCH THE EXISTING OFFLINE LIBRARY.
 
-    // --------------------------------------------------------
-    // STEP 1: SEARCH THE EXISTING OFFLINE LIBRARY
-    // --------------------------------------------------------
+      final results = BrainSearch.search(
+        question,
+        subject: subject,
+        classLevel: classLevel,
+        curriculum: curriculum,
+        limit: 8,
+      );
 
-    final results = BrainSearch.search(
-      question,
-      subject: subject,
-      classLevel: classLevel,
-      curriculum: curriculum,
-      limit: 8,
-    );
+      final offlineAnswer = BrainSearch.buildDirectAnswer(
+        question,
+        results,
+      );
 
-    final offlineAnswer = BrainSearch.buildDirectAnswer(
-      question,
-      results,
-    );
-
-    final sourceEvidence = results.map((item) {
-      return '''
+      final sourceEvidence = results.map((item) {
+        return '''
 Document: ${item.documentName}
 Subject: ${item.subject}
 Class: ${item.classLevel}
 Relevance score: ${item.score}
 Passage: ${item.text}
 ''';
-    }).join('\n');
+      }).join('\n');
 
-    // --------------------------------------------------------
-    // STEP 2: TRY ONLINE OPENAI
-    // --------------------------------------------------------
+      // STEP 2: PREPARE CONTEXT FOR ONLINE AI.
 
-    if (useOnline && AiService.instance.isConfigured) {
-      try {
-        final messages = [
-          ...conversation,
-          userMessage,
-        ];
+      final instructions = instructionController.text.trim();
 
-        final onlineAnswer = await AiService.instance.ask(
-          messages: messages,
-          subject: subject,
-          classLevel: classLevel,
-          curriculum: curriculum,
-          answerStyle: answerStyle,
-          instructions: instructionController.text.trim(),
-          sourceEvidence: sourceEvidence.length > 12000
-              ? sourceEvidence.substring(0, 12000)
-              : sourceEvidence,
-        );
+      final contextText = '''
+USER'S SELECTED RESEARCH SETTINGS
 
-        if (!mounted) return;
+Subject: $subject
+Class level: $classLevel
+Curriculum: $curriculum
 
-        setState(() {
-          conversation.add(userMessage);
+Requested answer style or additional instructions:
+${instructions.isEmpty ? 'Follow the user's question and requested format.' : instructions}
 
-          conversation.add({
-            'role': 'assistant',
-            'content': onlineAnswer,
+TASK:
+${widget.title}
+
+RETRIEVED OFFLINE LIBRARY PASSAGES:
+${sourceEvidence.isEmpty ? 'No matching passages were found in the offline library. Answer the user's question using general knowledge where appropriate, and do not pretend that a library source was found.' : sourceEvidence}
+''';
+
+      // STEP 3: TRY OPENAI THROUGH THE NODE.JS BACKEND.
+
+      if (useOnline && AiService.instance.isConfigured) {
+        try {
+          final messages = [
+            ...conversation,
+            userMessage,
+          ];
+
+          final onlineAnswer = await AiService.instance.ask(
+            messages: messages,
+            contextText: contextText,
+          );
+
+          if (!mounted) return;
+
+          setState(() {
+            conversation.add(userMessage);
+            conversation.add({
+              'role': 'assistant',
+              'content': onlineAnswer,
+            });
+
+            while (conversation.length > 20) {
+              conversation.removeAt(0);
+            }
+
+            answer = onlineAnswer;
+            responseMode = 'OpenAI Online AI';
+            loading = false;
           });
 
-          answer = onlineAnswer;
-          responseMode = 'OpenAI Online AI';
-          loading = false;
-        });
-
-        return;
-      } catch (e) {
-        debugPrint('Online AI failed: $e');
+          return;
+        } catch (error) {
+          debugPrint('Online AI failed: $error');
+        }
       }
-    }
 
-    // --------------------------------------------------------
-    // STEP 3: AUTOMATIC OFFLINE FALLBACK
-    // --------------------------------------------------------
+      // STEP 4: AUTOMATIC OFFLINE FALLBACK.
 
-    final fallback = '''
+      final reason = !useOnline
+          ? 'Online AI was switched off.'
+          : !AiService.instance.isConfigured
+              ? 'The online AI backend has not been configured.'
+              : 'The online AI service could not be reached.';
+
+      final fallback = '''
 MTRDF AI 19.0
 OFFLINE RESEARCH MODE
 
-Online AI was unavailable or has not been configured.
+$reason
 
 $offlineAnswer
 
-Note: This response was generated from your local
-document library. It is not an OpenAI-generated answer.
+Note: This response was generated from your local document library. It is not an OpenAI-generated answer.
 ''';
 
-    if (!mounted) return;
+      if (!mounted) return;
 
-    setState(() {
-      conversation.add(userMessage);
+      setState(() {
+        conversation.add(userMessage);
+        conversation.add({
+          'role': 'assistant',
+          'content': offlineAnswer,
+        });
 
-      conversation.add({
-        'role': 'assistant',
-        'content': offlineAnswer,
+        while (conversation.length > 20) {
+          conversation.removeAt(0);
+        }
+
+        answer = fallback;
+        responseMode = 'Offline Research';
+        loading = false;
       });
+    } catch (error) {
+      if (!mounted) return;
 
-      answer = fallback;
-      responseMode = 'Offline Research';
-      loading = false;
-    });
+      setState(() {
+        answer = 'MTRDF AI encountered an error: $error';
+        responseMode = 'Error';
+        loading = false;
+      });
+    }
   }
 
   void clear() {
     controller.clear();
+    instructionController.clear();
 
     setState(() {
       conversation.clear();
-      answer = 'Enter a question and tap ASK AI.';
+      answer = 'Enter a question and tap ASK MTRDF AI.';
       responseMode = 'Not started';
-    });
-  }
-
-  void applyInstruction(String instruction) {
-    instructionController.text = instruction;
-
-    setState(() {
-      answerStyle = instruction;
     });
   }
 
@@ -1652,9 +1747,9 @@ document library. It is not an OpenAI-generated answer.
       ),
       items: options
           .map(
-            (v) => DropdownMenuItem(
-              value: v,
-              child: Text(v),
+            (item) => DropdownMenuItem(
+              value: item,
+              child: Text(item),
             ),
           )
           .toList(),
@@ -1675,424 +1770,183 @@ document library. It is not an OpenAI-generated answer.
           ),
         ],
       ),
-      body: Padding(
+      body: ListView(
         padding: const EdgeInsets.all(14),
-        child: Column(
-          children: [
-            // QUESTION
-            TextField(
-              controller: controller,
-              minLines: 1,
-              maxLines: 4,
-              textInputAction: TextInputAction.done,
-              decoration: InputDecoration(
-                hintText: widget.hint,
-                prefixIcon: const Icon(Icons.search),
-                border: const OutlineInputBorder(),
-              ),
-              onSubmitted: (_) => ask(),
+        children: [
+          TextField(
+            controller: controller,
+            minLines: 1,
+            maxLines: 4,
+            textInputAction: TextInputAction.done,
+            decoration: InputDecoration(
+              hintText: widget.hint,
+              prefixIcon: const Icon(Icons.search),
+              border: const OutlineInputBorder(),
             ),
-
-            const SizedBox(height: 10),
-
-            // SUBJECT
-            filter(
-              'Subject',
-              subject,
-              [
-                'All',
-                'Geography',
-                'History',
-                'CRE',
-                'IRE',
-                'Biology',
-                'Chemistry',
-                'Physics',
-                'English',
-                'Mathematics',
-                'General',
-              ],
-              (v) => setState(() => subject = v!),
-            ),
-
-            const SizedBox(height: 10),
-
-            // CLASS AND CURRICULUM
-            Row(
-              children: [
-                Expanded(
-                  child: filter(
-                    'Class',
-                    classLevel,
-                    [
-                      'All',
-                      'S1',
-                      'S2',
-                      'S3',
-                      'S4',
-                      'S5',
-                      'S6',
-                      'General',
-                    ],
-                    (v) => setState(() => classLevel = v!),
-                  ),
+            onSubmitted: (_) => ask(),
+          ),
+          const SizedBox(height: 10),
+          filter(
+            'Subject',
+            subject,
+            [
+              'All',
+              'Geography',
+              'History',
+              'CRE',
+              'IRE',
+              'Biology',
+              'Chemistry',
+              'Physics',
+              'English',
+              'Mathematics',
+              'General',
+            ],
+            (value) => setState(() => subject = value!),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: filter(
+                  'Class',
+                  classLevel,
+                  [
+                    'All',
+                    'S1',
+                    'S2',
+                    'S3',
+                    'S4',
+                    'S5',
+                    'S6',
+                    'General',
+                  ],
+                  (value) => setState(() => classLevel = value!),
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: filter(
-                    'Curriculum',
-                    curriculum,
-                    [
-                      'All',
-                      'CBC',
-                      'UNEB',
-                      'UACE',
-                      'General',
-                    ],
-                    (v) => setState(() => curriculum = v!),
-                  ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: filter(
+                  'Curriculum',
+                  curriculum,
+                  [
+                    'All',
+                    'CBC',
+                    'UNEB',
+                    'UACE',
+                    'General',
+                  ],
+                  (value) => setState(() => curriculum = value!),
                 ),
-              ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: instructionController,
+            minLines: 1,
+            maxLines: 3,
+            decoration: const InputDecoration(
+              labelText: 'Additional instructions',
+              hintText:
+                  'e.g. Use CK-CU-AP, give 10 points, include Ugandan examples...',
+              prefixIcon: Icon(Icons.tune),
             ),
-
-            const SizedBox(height: 10),
-
-            // RESPONSE STYLE
-            TextField(
-              controller: instructionController,
-              minLines: 1,
-              maxLines: 3,
-              decoration: const InputDecoration(
-                labelText: 'Additional instructions',
-                hintText:
-                    'e.g. Use CK-CU-AP, give 10 points, '
-                    'include Ugandan examples...',
-                prefixIcon: Icon(Icons.tune),
+          ),
+          const SizedBox(height: 8),
+          Card(
+            child: SwitchListTile(
+              value: useOnline,
+              onChanged: loading
+                  ? null
+                  : (value) {
+                      setState(() => useOnline = value);
+                    },
+              secondary: const Icon(
+                Icons.cloud_sync,
+                color: brandBlue,
+              ),
+              title: const Text(
+                'Use Online AI when available',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              subtitle: Text(
+                useOnline
+                    ? 'OpenAI preferred; offline fallback enabled.'
+                    : 'Offline document research only.',
               ),
             ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Response mode: $responseMode',
+            style: const TextStyle(
+              fontWeight: FontWeight.w600,
+              color: brandBlue,
+            ),
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            height: 52,
+            child: FilledButton.icon(
+              onPressed: loading ? null : ask,
+              icon: const Icon(Icons.auto_awesome),
+              label: Text(
+                loading ? 'THINKING...' : 'ASK MTRDF AI',
+              ),
+            ),
+          ),
+          Row(
+            children: [
+              TextButton.icon(
+                onPressed: () {
+                  Clipboard.setData(
+                    ClipboardData(text: answer),
+                  );
 
-            const SizedBox(height: 8),
-
-            // ONLINE / OFFLINE SWITCH
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Answer copied.'),
+                    ),
+                  );
+                },
+                icon: const Icon(Icons.copy),
+                label: const Text('Copy'),
+              ),
+              TextButton.icon(
+                onPressed: loading ? null : clear,
+                icon: const Icon(Icons.delete_outline),
+                label: const Text('New conversation'),
+              ),
+            ],
+          ),
+          const Divider(),
+          if (loading)
+            const Padding(
+              padding: EdgeInsets.all(30),
+              child: Column(
+                children: [
+                  CircularProgressIndicator(),
+                  SizedBox(height: 15),
+                  Text('MTRDF AI is working on your question...'),
+                ],
+              ),
+            )
+          else
             Card(
-              child: SwitchListTile(
-                value: useOnline,
-                onChanged: loading
-                    ? null
-                    : (value) {
-                        setState(() => useOnline = value);
-                      },
-                secondary: const Icon(
-                  Icons.cloud_sync,
-                  color: brandBlue,
-                ),
-                title: const Text(
-                  'Use Online AI when available',
-                  style: TextStyle(
-                    fontWeight: FontWeight.bold,
+              child: Padding(
+                padding: const EdgeInsets.all(15),
+                child: SelectableText(
+                  answer,
+                  style: const TextStyle(
+                    fontSize: 15.5,
+                    height: 1.65,
                   ),
                 ),
-                subtitle: Text(
-                  useOnline
-                      ? 'OpenAI preferred; offline fallback enabled.'
-                      : 'Offline document research only.',
-                ),
               ),
             ),
-
-            const SizedBox(height: 6),
-
-            // RESPONSE MODE
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                'Response mode: $responseMode',
-                style: const TextStyle(
-                  fontWeight: FontWeight.w600,
-                  color: brandBlue,
-                ),
-              ),
-            ),
-
-            const SizedBox(height: 10),
-
-            // ASK BUTTON
-            SizedBox(
-              width: double.infinity,
-              height: 52,
-              child: FilledButton.icon(
-                onPressed: loading ? null : ask,
-                icon: const Icon(Icons.auto_awesome),
-                label: Text(
-                  loading ? 'THINKING...' : 'ASK MTRDF AI',
-                ),
-              ),
-            ),
-
-            // ACTION BUTTONS
-            Row(
-              children: [
-                TextButton.icon(
-                  onPressed: () {
-                    Clipboard.setData(
-                      ClipboardData(text: answer),
-                    );
-
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Answer copied.'),
-                      ),
-                    );
-                  },
-                  icon: const Icon(Icons.copy),
-                  label: const Text('Copy'),
-                ),
-                TextButton.icon(
-                  onPressed: loading ? null : clear,
-                  icon: const Icon(Icons.delete_outline),
-                  label: const Text('New conversation'),
-                ),
-              ],
-            ),
-
-            const Divider(),
-
-            // ANSWER
-            Expanded(
-              child: loading
-                  ? const Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          CircularProgressIndicator(),
-                          SizedBox(height: 15),
-                          Text(
-                            'MTRDF AI is working on your question...',
-                          ),
-                        ],
-                      ),
-                    )
-                  : SingleChildScrollView(
-                      child: SelectableText(
-                        answer,
-                        style: const TextStyle(
-                          fontSize: 15.5,
-                          height: 1.65,
-                        ),
-                      ),
-                    ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-// ============================================================
-// QUESTION AND ANSWER SCREEN
-// ============================================================
-
-class AskScreen extends StatefulWidget {
-  final String title;
-  final String hint;
-
-  const AskScreen({
-    super.key,
-    required this.title,
-    required this.hint,
-  });
-
-  @override
-  State<AskScreen> createState() => _AskScreenState();
-}
-
-class _AskScreenState extends State<AskScreen> {
-  final controller = TextEditingController();
-
-  String answer = 'Enter a question and tap ASK AI.';
-  String subject = 'All';
-  String classLevel = 'All';
-  String curriculum = 'All';
-
-  bool loading = false;
-
-  Future<void> ask() async {
-    final question = controller.text.trim();
-
-    if (question.isEmpty) return;
-
-    setState(() {
-      loading = true;
-      answer = 'Searching relevant academic passages...';
-    });
-
-    await Future<void>.delayed(
-      const Duration(milliseconds: 50),
-    );
-
-    final results = BrainSearch.search(
-      question,
-      subject: subject,
-      classLevel: classLevel,
-      curriculum: curriculum,
-    );
-
-    final output = BrainSearch.buildDirectAnswer(
-      question,
-      results,
-    );
-
-    if (!mounted) return;
-
-    setState(() {
-      answer = output;
-      loading = false;
-    });
-  }
-
-  void clear() {
-    controller.clear();
-
-    setState(() {
-      answer = 'Enter a question and tap ASK AI.';
-    });
-  }
-
-  @override
-  void dispose() {
-    controller.dispose();
-    super.dispose();
-  }
-
-  Widget filter(
-    String label,
-    String value,
-    List<String> options,
-    ValueChanged<String?> onChanged,
-  ) {
-    return DropdownButtonFormField<String>(
-      value: value,
-      decoration: InputDecoration(
-        labelText: label,
-        border: const OutlineInputBorder(),
-      ),
-      items: options
-          .map((v) => DropdownMenuItem(value: v, child: Text(v)))
-          .toList(),
-      onChanged: loading ? null : onChanged,
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: Text(widget.title)),
-      body: Padding(
-        padding: const EdgeInsets.all(15),
-        child: Column(
-          children: [
-            TextField(
-              controller: controller,
-              minLines: 1,
-              maxLines: 4,
-              textInputAction: TextInputAction.done,
-              decoration: InputDecoration(
-                hintText: widget.hint,
-                border: const OutlineInputBorder(),
-              ),
-              onSubmitted: (_) => ask(),
-            ),
-            const SizedBox(height: 12),
-            filter(
-              'Search subject',
-              subject,
-              [
-                'All',
-                'Geography',
-                'History',
-                'CRE',
-                'IRE',
-                'Biology',
-                'Chemistry',
-                'Physics',
-                'English',
-                'Mathematics',
-                'General',
-              ],
-              (v) => setState(() => subject = v!),
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: filter(
-                    'Class',
-                    classLevel,
-                    ['All', 'S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'General'],
-                    (v) => setState(() => classLevel = v!),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: filter(
-                    'Curriculum',
-                    curriculum,
-                    ['All', 'CBC', 'UNEB', 'UACE', 'General'],
-                    (v) => setState(() => curriculum = v!),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            SizedBox(
-              width: double.infinity,
-              height: 55,
-              child: FilledButton(
-                onPressed: loading ? null : ask,
-                child: Text(loading ? 'SEARCHING...' : 'ASK AI'),
-              ),
-            ),
-            Row(
-              children: [
-                TextButton.icon(
-                  onPressed: () {
-                    Clipboard.setData(
-                      ClipboardData(text: answer),
-                    );
-
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Answer copied')),
-                    );
-                  },
-                  icon: const Icon(Icons.copy),
-                  label: const Text('Copy'),
-                ),
-                TextButton.icon(
-                  onPressed: clear,
-                  icon: const Icon(Icons.delete),
-                  label: const Text('Clear'),
-                ),
-              ],
-            ),
-            const Divider(),
-            Expanded(
-              child: loading
-                  ? const Center(
-                      child: CircularProgressIndicator(),
-                    )
-                  : SingleChildScrollView(
-                      child: SelectableText(
-                        answer,
-                        style: const TextStyle(
-                          fontSize: 16,
-                          height: 1.65,
-                        ),
-                      ),
-                    ),
-            ),
-          ],
-        ),
+        ],
       ),
     );
   }
@@ -2114,10 +1968,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final docs = BrainSearch.documents.where((d) {
-      return d.name.toLowerCase().contains(search.toLowerCase()) ||
-          d.subject.toLowerCase().contains(search.toLowerCase()) ||
-          d.classLevel.toLowerCase().contains(search.toLowerCase());
+    final docs = BrainSearch.documents.where((document) {
+      return document.name.toLowerCase().contains(search.toLowerCase()) ||
+          document.subject.toLowerCase().contains(search.toLowerCase()) ||
+          document.classLevel.toLowerCase().contains(search.toLowerCase());
     }).toList();
 
     return Scaffold(
@@ -2131,7 +1985,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 prefixIcon: Icon(Icons.search),
                 hintText: 'Search documents...',
               ),
-              onChanged: (v) => setState(() => search = v),
+              onChanged: (value) => setState(() => search = value),
             ),
           ),
           Padding(
@@ -2157,8 +2011,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   )
                 : ListView.builder(
                     itemCount: docs.length,
-                    itemBuilder: (context, i) {
-                      final d = docs[i];
+                    itemBuilder: (context, index) {
+                      final document = docs[index];
 
                       return Card(
                         child: ListTile(
@@ -2167,14 +2021,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             color: brandBlue,
                           ),
                           title: Text(
-                            d.name,
+                            document.name,
                             style: const TextStyle(
                               fontWeight: FontWeight.bold,
                             ),
                           ),
                           subtitle: Text(
-                            '${d.subject} • ${d.classLevel} • ${d.curriculum}\n'
-                            '${d.text.length} characters',
+                            '${document.subject} • ${document.classLevel} • ${document.curriculum}\n'
+                            '${document.text.length} characters',
                           ),
                           isThreeLine: true,
                           trailing: IconButton(
@@ -2185,20 +2039,24 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             onPressed: () async {
                               final confirmed = await showDialog<bool>(
                                 context: context,
-                                builder: (ctx) => AlertDialog(
+                                builder: (dialogContext) => AlertDialog(
                                   title: const Text('Delete document?'),
                                   content: Text(
-                                    'Delete ${d.name} and its associated passages?',
+                                    'Delete ${document.name} and its associated passages?',
                                   ),
                                   actions: [
                                     TextButton(
-                                      onPressed: () =>
-                                          Navigator.pop(ctx, false),
+                                      onPressed: () => Navigator.pop(
+                                        dialogContext,
+                                        false,
+                                      ),
                                       child: const Text('CANCEL'),
                                     ),
                                     FilledButton(
-                                      onPressed: () =>
-                                          Navigator.pop(ctx, true),
+                                      onPressed: () => Navigator.pop(
+                                        dialogContext,
+                                        true,
+                                      ),
                                       child: const Text('DELETE'),
                                     ),
                                   ],
@@ -2206,7 +2064,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                               );
 
                               if (confirmed == true) {
-                                await BrainSearch.deleteDocument(d.id);
+                                await BrainSearch.deleteDocument(
+                                  document.id,
+                                );
 
                                 if (mounted) setState(() {});
                               }
@@ -2283,7 +2143,7 @@ class GuideScreen extends StatelessWidget {
                     style: TextStyle(fontWeight: FontWeight.bold),
                   ),
                   Text(
-                    'Apply the explanation to a geographical or historical example, location or practical situation.',
+                    'Apply the explanation to an example, location or practical situation.',
                   ),
                 ],
               ),
@@ -2362,21 +2222,11 @@ class PerformanceScreen extends StatelessWidget {
     );
   }
 }
-            ListTile(
-  leading: const Icon(Icons.cloud_sync),
-  title: const Text('AI Connection'),
-  subtitle: const Text('Configure and test online AI'),
-  trailing: const Icon(Icons.arrow_forward_ios),
-  onTap: () {
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => const BackendSettingsScreen(),
-      ),
-    );
-  },
-),
-            
+
+// ============================================================
+// AI CONNECTION SETTINGS
+// ============================================================
+
 class BackendSettingsScreen extends StatefulWidget {
   const BackendSettingsScreen({super.key});
 
@@ -2391,12 +2241,14 @@ class _BackendSettingsScreenState
 
   bool _saving = false;
   bool _testing = false;
+
   String _status = 'Connection has not been tested.';
   bool? _connected;
 
   @override
   void initState() {
     super.initState();
+
     _urlController = TextEditingController(
       text: AiService.instance.baseUrl,
     );
@@ -2450,6 +2302,9 @@ class _BackendSettingsScreenState
     });
 
     try {
+      // Save the address currently entered before testing it.
+      await AiService.instance.saveBaseUrl(_urlController.text);
+
       final result = await AiService.instance.checkConnection();
 
       if (!mounted) return;
@@ -2485,22 +2340,22 @@ class _BackendSettingsScreenState
 
     setState(() {
       _connected = null;
-      _status = 'Backend address removed. Offline mode remains available.';
+      _status =
+          'Backend address removed. Offline mode remains available.';
     });
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('AI Connection'),
-      ),
+      appBar: AppBar(title: const Text('AI Connection')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
           const Icon(
             Icons.cloud_sync,
             size: 64,
+            color: brandBlue,
           ),
           const SizedBox(height: 12),
           Text(
@@ -2532,7 +2387,9 @@ class _BackendSettingsScreenState
             child: ElevatedButton.icon(
               onPressed: _saving ? null : _saveUrl,
               icon: const Icon(Icons.save),
-              label: Text(_saving ? 'Saving...' : 'Save backend URL'),
+              label: Text(
+                _saving ? 'Saving...' : 'Save backend URL',
+              ),
             ),
           ),
           const SizedBox(height: 10),

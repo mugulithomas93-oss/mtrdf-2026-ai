@@ -70,9 +70,8 @@ jobs:
 
       - name: Get dependencies
         run: flutter pub get
-
         - name: Format Dart files
-  run: dart format lib
+        run: dart format lib
 
       - name: Analyze Flutter project
         run: flutter analyze --no-pub

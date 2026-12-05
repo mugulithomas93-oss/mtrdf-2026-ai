@@ -1,16 +1,16 @@
-
 {
   "name": "mtrdf-ai-backend",
   "version": "19.0.0",
   "private": true,
   "type": "module",
-  "description": "Node.js API backend for MTRDF AI",
-  "scripts": {
-    "start": "node server.js",
-    "dev": "node --watch server.js"
-  },
+  "description": "Secure Node.js API backend for MTRDF AI 19.0",
   "engines": {
     "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "check": "node --check server.js"
   },
   "dependencies": {
     "cors": "^2.8.5",

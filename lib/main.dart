@@ -764,3 +764,381 @@ Brain: $chunkCount passages
         output.writeln();
       }
     }
+    output.writeln('CK - CONTENT KNOWLEDGE');
+    output.writeln('Identify and state the relevant geographical or historical concept.');
+    output.writeln();
+    output.writeln('CU - CONCEPTUAL UNDERSTANDING');
+    output.writeln('Explain the point clearly, showing how or why it is relevant.');
+    output.writeln();
+    output.writeln('AP - APPLICATION');
+    output.writeln('Use an appropriate real-life example or local situation where the source provides sufficient evidence. Do not treat an invented example as a textbook quotation.');
+    output.writeln();
+    output.writeln('SOURCE REFERENCES');
+    for (final name in results.map((item)=>item.documentName).toSet()) output.writeln('• $name');
+    output.writeln();
+    output.writeln('Library: $documentCount documents');
+    output.writeln('Brain: $chunkCount passages');
+    output.writeln();
+    output.writeln('Note: This answer is composed offline from retrieved local source material. Where the sources are incomplete, MTRDF reports the limitation rather than inventing evidence.');
+    return output.toString();
+  }
+}
+
+// ============================================================
+// MAIN APPLICATION
+// ============================================================
+
+class MTRDFApp extends StatelessWidget {
+  const MTRDFApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      title: 'MTRDF - 2026 AI',
+      theme: ThemeData(
+        useMaterial3: true,
+        colorScheme: ColorScheme.fromSeed(seedColor: brandBlue),
+        scaffoldBackgroundColor: pageColor,
+        appBarTheme: const AppBarTheme(
+          backgroundColor: brandBlue,
+          foregroundColor: Colors.white,
+          centerTitle: false,
+        ),
+        cardTheme: CardTheme(
+          color: const Color(0xFFF4F3FA),
+          elevation: 1,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+          ),
+        ),
+        inputDecorationTheme: const InputDecorationTheme(
+          filled: true,
+          fillColor: Colors.white,
+          border: OutlineInputBorder(),
+        ),
+      ),
+      home: const LoginScreen(),
+    );
+  }
+}
+
+// ============================================================
+// LOGIN
+// ============================================================
+
+class LoginScreen extends StatefulWidget {
+  const LoginScreen({super.key});
+
+  @override
+  State<LoginScreen> createState() => _LoginScreenState();
+}
+
+class _LoginScreenState extends State<LoginScreen> {
+  final email = TextEditingController();
+  final password = TextEditingController();
+
+  String error = '';
+
+  void login() {
+    final user = email.text.trim();
+    final pass = password.text;
+
+    if (user.isEmpty || pass.isEmpty) {
+      setState(() => error = 'Enter your username and password.');
+      return;
+    }
+
+    if (!user.contains('@') || !user.contains('.')) {
+      setState(() => error = 'Enter a valid email address.');
+      return;
+    }
+
+    if (pass.length < 4) {
+      setState(
+        () => error = 'Password must contain at least 4 characters.',
+      );
+      return;
+    }
+
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(builder: (_) => const TeacherHome()),
+    );
+  }
+
+  @override
+  void dispose() {
+    email.dispose();
+    password.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 480),
+              child: Column(
+                children: [
+                  const SizedBox(height: 35),
+                  const CircleAvatar(
+                    radius: 55,
+                    backgroundColor: brandBlue,
+                    child: Text(
+                      'MTRDF',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 23,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  const Text(
+                    'Research and Development Foundation',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 16, color: Colors.black54),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'MTRDF - 2026 AI',
+                    style: TextStyle(
+                      fontSize: 29,
+                      fontWeight: FontWeight.bold,
+                      color: brandBlue,
+                    ),
+                  ),
+                  const Text(
+                    'EDUCATIONAL RESEARCH ASSISTANT',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: Colors.orange,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Ugandan secondary school teachers - Geography - History - Other subjects',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.black54),
+                  ),
+                  const SizedBox(height: 30),
+                  TextField(
+                    controller: email,
+                    keyboardType: TextInputType.emailAddress,
+                    decoration: const InputDecoration(
+                      labelText: 'Email / Username',
+                      prefixIcon: Icon(Icons.person_outline),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  TextField(
+                    controller: password,
+                    obscureText: true,
+                    onSubmitted: (_) => login(),
+                    decoration: const InputDecoration(
+                      labelText: 'Password',
+                      prefixIcon: Icon(Icons.lock_outline),
+                    ),
+                  ),
+                  if (error.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.all(10),
+                      child: Text(
+                        error,
+                        style: const TextStyle(color: Colors.red),
+                      ),
+                    ),
+                  const SizedBox(height: 18),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 55,
+                    child: FilledButton(
+                      onPressed: login,
+                      child: const Text('CONTINUE'),
+                    ),
+                  ),
+                  const SizedBox(height: 15),
+                  const Text(
+                    'Demo access: any valid email and password of 4+ characters.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.black54),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Demo login only. Secure authentication is required before public release.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: Colors.deepOrange,
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ============================================================
+// HOME DASHBOARD
+// ============================================================
+
+class TeacherHome extends StatelessWidget {
+  const TeacherHome({super.key});
+
+  Widget homeCard(
+    BuildContext context,
+    IconData icon,
+    Color color,
+    String title,
+    String subtitle,
+    Widget page,
+  ) {
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => page),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(15),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              CircleAvatar(
+                backgroundColor: color,
+                child: Icon(icon, color: Colors.white),
+              ),
+              const Spacer(),
+              Text(
+                title,
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 17,
+                ),
+              ),
+              const SizedBox(height: 5),
+              Text(
+                subtitle,
+                style: const TextStyle(
+                  color: Colors.black54,
+                  fontSize: 12,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Jambo, Teacher'),
+        actions: [
+          IconButton(
+            onPressed: () {
+              showAboutDialog(
+                context: context,
+                applicationName: 'MTRDF - 2026 AI',
+                applicationVersion: appVersion,
+                children: const [
+                  Text('Academic research and teaching assistant.'),
+                  Text('Hybrid online AI and offline document retrieval.'),
+                ],
+              );
+            },
+            icon: const Icon(Icons.info_outline),
+          ),
+        ],
+      ),
+      body: Padding(
+        padding: const EdgeInsets.all(12),
+        child: GridView.count(
+          crossAxisCount: 2,
+          childAspectRatio: 1.05,
+          crossAxisSpacing: 12,
+          mainAxisSpacing: 12,
+          children: [
+            homeCard(
+              context,
+              Icons.upload_file,
+              Colors.blue,
+              'Smart Upload',
+              'Import PDF, DOCX and TXT',
+              const UploadScreen(),
+            ),
+            homeCard(
+              context,
+              Icons.folder_open,
+              Colors.green,
+              'My Organized Library',
+              '${BrainSearch.documentCount} saved documents',
+              const LibraryScreen(),
+            ),
+            homeCard(
+              context,
+              Icons.bookmark,
+              Colors.orange,
+              'Saved Resources',
+              'Browse your study library',
+              const LibraryScreen(),
+            ),
+            homeCard(
+              context,
+              Icons.auto_awesome,
+              Colors.purple,
+              'AI Studio',
+              'Revision notes and study questions',
+              const AIResearchScreen(title: 'AI Studio'),
+            ),
+            homeCard(
+              context,
+              Icons.search,
+              Colors.red,
+              'AI Research',
+              'Online AI and offline library research',
+              const AIResearchScreen(title: 'AI Research Studio'),
+            ),
+            homeCard(
+              context,
+              Icons.school,
+              Colors.teal,
+              'Mwalimu Guide',
+              'Teaching support and guidance',
+              const GuideScreen(),
+            ),
+            homeCard(
+              context,
+              Icons.assessment,
+              Colors.indigo,
+              'Performance Tracker',
+              'Assessment planning',
+              const PerformanceScreen(),
+            ),
+            homeCard(
+              context,
+              Icons.cloud_sync,
+              Colors.deepPurple,
+              'AI Connection',
+              'Configure and test online AI',
+              const BackendSettingsScreen(),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

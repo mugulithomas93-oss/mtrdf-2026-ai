@@ -85,3 +85,303 @@ String extractDocxText(List<int> bytes) {
     return '';
   }
 }
+    }
+  } catch (error) {
+    debugPrint('DOCX extraction error: $error');
+  }
+
+  return '';
+}
+
+// ============================================================
+// DATA MODELS
+// ============================================================
+
+class BrainDocument {
+  final String id;
+  final String name;
+  final String subject;
+  final String classLevel;
+  final String curriculum;
+  final String text;
+  final DateTime importedAt;
+
+  const BrainDocument({
+    required this.id,
+    required this.name,
+    required this.subject,
+    required this.classLevel,
+    required this.curriculum,
+    required this.text,
+    required this.importedAt,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'subject': subject,
+        'classLevel': classLevel,
+        'curriculum': curriculum,
+        'text': text,
+        'importedAt': importedAt.toIso8601String(),
+      };
+
+  factory BrainDocument.fromJson(Map<String, dynamic> json) {
+    return BrainDocument(
+      id: json['id']?.toString() ??
+          DateTime.now().microsecondsSinceEpoch.toString(),
+      name: json['name']?.toString() ?? 'Untitled document',
+      subject: json['subject']?.toString() ?? 'General',
+      classLevel: json['classLevel']?.toString() ?? 'General',
+      curriculum: json['curriculum']?.toString() ?? 'General',
+      text: json['text']?.toString() ?? '',
+      importedAt: DateTime.tryParse(
+            json['importedAt']?.toString() ?? '',
+          ) ??
+          DateTime.now(),
+    );
+  }
+}
+
+class BrainChunk {
+  final String docName;
+  final String subject;
+  final String classLevel;
+  final String curriculum;
+  final String text;
+
+  const BrainChunk({
+    required this.docName,
+    required this.subject,
+    required this.classLevel,
+    required this.curriculum,
+    required this.text,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'docName': docName,
+        'subject': subject,
+        'classLevel': classLevel,
+        'curriculum': curriculum,
+        'text': text,
+      };
+
+  factory BrainChunk.fromJson(Map<String, dynamic> json) {
+    return BrainChunk(
+      docName: json['docName']?.toString() ?? 'Recovered resource',
+      subject: json['subject']?.toString() ?? 'General',
+      classLevel: json['classLevel']?.toString() ?? 'General',
+      curriculum: json['curriculum']?.toString() ?? 'General',
+      text: json['text']?.toString() ?? '',
+    );
+  }
+}
+
+class SearchPassage {
+  final String documentName;
+  final String subject;
+  final String classLevel;
+  final String text;
+  final int score;
+
+  const SearchPassage({
+    required this.documentName,
+    required this.subject,
+    required this.classLevel,
+    required this.text,
+    required this.score,
+  });
+}
+
+// ============================================================
+// OFFLINE RESEARCH ENGINE
+// ============================================================
+
+class BrainSearch {
+  static final List<BrainDocument> _documents = [];
+  static final List<BrainChunk> _chunks = [];
+
+  static bool isLoaded = false;
+  static String lastPickedName = '';
+
+  static int get documentCount => _documents.length;
+  static int get chunkCount => _chunks.length;
+
+  static int get totalCharacters =>
+      _documents.fold(0, (sum, item) => sum + item.text.length);
+
+  static List<BrainDocument> get documents =>
+      List.unmodifiable(_documents);
+
+  static List<BrainChunk> get chunks => List.unmodifiable(_chunks);
+
+  static Future<File> _databaseFile() async {
+    final directory = await getApplicationDocumentsDirectory();
+    return File('${directory.path}/mtrdf_library_v18.json');
+  }
+
+  static Future<File> _brainFile() async {
+    final directory = await getApplicationDocumentsDirectory();
+    return File('${directory.path}/brain.json');
+  }
+
+  // LOAD DATABASE
+
+  static Future<void> load() async {
+    if (isLoaded) return;
+
+    try {
+      final file = await _databaseFile();
+
+      if (await file.exists()) {
+        final decoded = jsonDecode(await file.readAsString());
+
+        if (decoded is List) {
+          _documents
+            ..clear()
+            ..addAll(
+              decoded.whereType<Map>().map(
+                    (item) => BrainDocument.fromJson(
+                      Map<String, dynamic>.from(item),
+                    ),
+                  ),
+            );
+        }
+      }
+    } catch (error) {
+      debugPrint('Database loading error: $error');
+    }
+
+    // Recover the previous V17 database if V18 is empty.
+    if (_documents.isEmpty) {
+      try {
+        final directory = await getApplicationDocumentsDirectory();
+        final oldFile = File(
+          '${directory.path}/mtrdf_library_v17.json',
+        );
+
+        if (await oldFile.exists()) {
+          final decoded = jsonDecode(await oldFile.readAsString());
+
+          if (decoded is List) {
+            _documents.addAll(
+              decoded.whereType<Map>().map(
+                    (item) => BrainDocument.fromJson(
+                      Map<String, dynamic>.from(item),
+                    ),
+                  ),
+            );
+          }
+        }
+      } catch (error) {
+        debugPrint('Legacy database recovery error: $error');
+      }
+    }
+
+    await loadBrain();
+
+    if (_chunks.isEmpty && _documents.isNotEmpty) {
+      await rebuildBrainAndSave();
+    }
+
+    isLoaded = true;
+  }
+
+  static Future<void> loadBrain() async {
+    try {
+      final file = await _brainFile();
+
+      if (!await file.exists()) return;
+
+      final decoded = jsonDecode(await file.readAsString());
+
+      if (decoded is List) {
+        _chunks
+          ..clear()
+          ..addAll(
+            decoded.whereType<Map>().map(
+                  (item) => BrainChunk.fromJson(
+                    Map<String, dynamic>.from(item),
+                  ),
+                ),
+          );
+      }
+    } catch (error) {
+      debugPrint('Brain loading error: $error');
+    }
+  }
+
+  static Future<void> saveDocuments() async {
+    try {
+      final file = await _databaseFile();
+
+      await file.writeAsString(
+        jsonEncode(_documents.map((item) => item.toJson()).toList()),
+      );
+    } catch (error) {
+      debugPrint('Document saving error: $error');
+    }
+  }
+
+  static Future<void> saveBrain() async {
+    try {
+      final file = await _brainFile();
+
+      await file.writeAsString(
+        jsonEncode(_chunks.map((item) => item.toJson()).toList()),
+      );
+    } catch (error) {
+      debugPrint('Brain saving error: $error');
+    }
+  }
+
+  static Future<void> save() async {
+    await saveDocuments();
+    await saveBrain();
+  }
+
+  // TEXT CHUNKING
+
+  static List<BrainChunk> makeChunks(BrainDocument document) {
+    final output = <BrainChunk>[];
+    final text = document.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+
+    if (text.isEmpty) return output;
+
+    const int chunkSize = 900;
+    const int overlap = 150;
+
+    int start = 0;
+
+    while (start < text.length) {
+      int end = (start + chunkSize).clamp(0, text.length).toInt();
+
+      if (end < text.length) {
+        final boundary = text.lastIndexOf('. ', end);
+
+        if (boundary > start + 200) {
+          end = boundary + 1;
+        }
+      }
+
+      final content = text.substring(start, end).trim();
+
+      if (content.length >= 35) {
+        output.add(
+          BrainChunk(
+            docName: document.name,
+            subject: document.subject,
+            classLevel: document.classLevel,
+            curriculum: document.curriculum,
+            text: content,
+          ),
+        );
+      }
+
+      if (end >= text.length) break;
+
+      start = end - overlap;
+    }
+
+    return output;
+  }

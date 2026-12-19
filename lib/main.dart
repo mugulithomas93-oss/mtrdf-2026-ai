@@ -1750,3 +1750,353 @@ Note: This response was generated from your local document library. It is not an
     if (!mounted) return;
 
     ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Answer copied.')),
+    );
+  }
+
+  @override
+  void dispose() {
+    controller.dispose();
+    instructionController.dispose();
+    super.dispose();
+  }
+
+  Widget filter(
+    String label,
+    String value,
+    List<String> options,
+    ValueChanged<String?> onChanged,
+  ) {
+    return DropdownButtonFormField<String>(
+      value: value,
+      decoration: InputDecoration(
+        labelText: label,
+        border: const OutlineInputBorder(),
+      ),
+      items: options
+          .map(
+            (item) => DropdownMenuItem(
+              value: item,
+              child: Text(item),
+            ),
+          )
+          .toList(),
+      onChanged: loading ? null : onChanged,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(widget.title),
+        actions: [
+          IconButton(
+            tooltip: 'Clear conversation',
+            onPressed: loading ? null : clear,
+            icon: const Icon(Icons.refresh),
+          ),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(14),
+        children: [
+          TextField(
+            controller: controller,
+            minLines: 1,
+            maxLines: 4,
+            textInputAction: TextInputAction.done,
+            decoration: InputDecoration(
+              hintText: widget.hint,
+              prefixIcon: const Icon(Icons.search),
+              border: const OutlineInputBorder(),
+            ),
+            onSubmitted: (_) => ask(),
+          ),
+          const SizedBox(height: 10),
+          filter(
+            'Subject',
+            subject,
+            [
+              'All',
+              'Geography',
+              'History',
+              'CRE',
+              'IRE',
+              'Biology',
+              'Chemistry',
+              'Physics',
+              'English',
+              'Mathematics',
+              'General',
+            ],
+            (value) => setState(() => subject = value!),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: filter(
+                  'Class',
+                  classLevel,
+                  [
+                    'All',
+                    'S1',
+                    'S2',
+                    'S3',
+                    'S4',
+                    'S5',
+                    'S6',
+                    'General',
+                  ],
+                  (value) => setState(() => classLevel = value!),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: filter(
+                  'Curriculum',
+                  curriculum,
+                  ['All', 'CBC', 'UNEB', 'UACE', 'General'],
+                  (value) => setState(() => curriculum = value!),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: instructionController,
+            minLines: 1,
+            maxLines: 3,
+            decoration: const InputDecoration(
+              labelText: 'Additional instructions',
+              hintText:
+                  'e.g. Use CK-CU-AP, give 10 points, include Ugandan examples...',
+              prefixIcon: Icon(Icons.tune),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Card(
+            child: SwitchListTile(
+              value: useOnline,
+              onChanged: loading
+                  ? null
+                  : (value) => setState(() => useOnline = value),
+              secondary: const Icon(
+                Icons.cloud_sync,
+                color: brandBlue,
+              ),
+              title: const Text(
+                'Use Online AI when available',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              subtitle: Text(
+                useOnline
+                    ? 'OpenAI preferred; offline fallback enabled.'
+                    : 'Offline document research only.',
+              ),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Response mode: $responseMode',
+            style: const TextStyle(
+              fontWeight: FontWeight.w600,
+              color: brandBlue,
+            ),
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            height: 52,
+            child: FilledButton.icon(
+              onPressed: loading ? null : ask,
+              icon: const Icon(Icons.auto_awesome),
+              label: Text(
+                loading ? 'THINKING...' : 'ASK MTRDF AI',
+              ),
+            ),
+          ),
+          Row(
+            children: [
+              TextButton.icon(
+                onPressed: copyAnswer,
+                icon: const Icon(Icons.copy),
+                label: const Text('Copy'),
+              ),
+              TextButton.icon(
+                onPressed: loading ? null : clear,
+                icon: const Icon(Icons.delete_outline),
+                label: const Text('New conversation'),
+              ),
+            ],
+          ),
+          const Divider(),
+          if (loading)
+            const Padding(
+              padding: EdgeInsets.all(30),
+              child: Column(
+                children: [
+                  CircularProgressIndicator(),
+                  SizedBox(height: 15),
+                  Text('MTRDF AI is working on your question...'),
+                ],
+              ),
+            )
+          else
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(15),
+                child: SelectableText(
+                  answer,
+                  style: const TextStyle(
+                    fontSize: 15.5,
+                    height: 1.65,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+// ============================================================
+// ORGANIZED DOCUMENT LIBRARY
+// ============================================================
+
+class LibraryScreen extends StatefulWidget {
+  const LibraryScreen({super.key});
+
+  @override
+  State<LibraryScreen> createState() => _LibraryScreenState();
+}
+
+class _LibraryScreenState extends State<LibraryScreen> {
+  String search = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final docs = BrainSearch.documents.where((document) {
+      final query = search.toLowerCase();
+
+      return document.name.toLowerCase().contains(query) ||
+          document.subject.toLowerCase().contains(query) ||
+          document.classLevel.toLowerCase().contains(query);
+    }).toList();
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('My Organized Library')),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: TextField(
+              decoration: const InputDecoration(
+                prefixIcon: Icon(Icons.search),
+                hintText: 'Search documents...',
+              ),
+              onChanged: (value) => setState(() => search = value),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text('Documents: ${BrainSearch.documentCount}'),
+                Text('Passages: ${BrainSearch.chunkCount}'),
+              ],
+            ),
+          ),
+          const SizedBox(height: 8),
+          Expanded(
+            child: docs.isEmpty
+                ? Center(
+                    child: Text(
+                      BrainSearch.documentCount == 0
+                          ? 'No organized documents yet.\nImport PDF / DOCX / TXT.'
+                          : 'No matching documents found.',
+                      textAlign: TextAlign.center,
+                    ),
+                  )
+                : ListView.builder(
+                    itemCount: docs.length,
+                    itemBuilder: (context, index) {
+                      final document = docs[index];
+
+                      return Card(
+                        child: ListTile(
+                          leading: const Icon(
+                            Icons.description,
+                            color: brandBlue,
+                          ),
+                          title: Text(
+                            document.name,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          subtitle: Text(
+                            '${document.subject} • ${document.classLevel} • ${document.curriculum}\n'
+                            '${document.text.length} characters',
+                          ),
+                          isThreeLine: true,
+                          trailing: IconButton(
+                            icon: const Icon(
+                              Icons.delete_outline,
+                              color: Colors.red,
+                            ),
+                            onPressed: () async {
+                              final confirmed = await showDialog<bool>(
+                                context: context,
+                                builder: (dialogContext) => AlertDialog(
+                                  title: const Text('Delete document?'),
+                                  content: Text(
+                                    'Delete ${document.name} and its associated passages?',
+                                  ),
+                                  actions: [
+                                    TextButton(
+                                      onPressed: () => Navigator.pop(
+                                        dialogContext,
+                                        false,
+                                      ),
+                                      child: const Text('CANCEL'),
+                                    ),
+                                    FilledButton(
+                                      onPressed: () => Navigator.pop(
+                                        dialogContext,
+                                        true,
+                                      ),
+                                      child: const Text('DELETE'),
+                                    ),
+                                  ],
+                                ),
+                              );
+
+                              if (confirmed == true) {
+                                await BrainSearch.deleteDocument(
+                                  document.id,
+                                );
+
+                                if (mounted) setState(() {});
+                              }
+                            },
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ============================================================
+// MWALIMU GUIDE
+// ============================================================
+
+class GuideScreen extends StatelessWidget {

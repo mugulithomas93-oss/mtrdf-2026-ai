@@ -347,3 +347,352 @@ class BrainSearch {
 
     while (start < text.length) {
       int end = (start + chunkSize).clamp(0, text.length).toInt();
+      if (end < text.length) {
+        final boundary = text.lastIndexOf('. ', end);
+
+        if (boundary > start + 200) {
+          end = boundary + 1;
+        }
+      }
+
+      final content = text.substring(start, end).trim();
+
+      if (content.length >= 35) {
+        output.add(
+          BrainChunk(
+            docName: document.name,
+            subject: document.subject,
+            classLevel: document.classLevel,
+            curriculum: document.curriculum,
+            text: content,
+          ),
+        );
+      }
+
+      if (end >= text.length) break;
+
+      start = end - overlap;
+    }
+
+    return output;
+  }
+
+  static Future<void> rebuildBrainAndSave() async {
+    // Keep recovered passages not represented by imported documents.
+    final recovered = _chunks.where((chunk) {
+      return !_documents.any(
+        (document) => document.name == chunk.docName,
+      );
+    }).toList();
+
+    _chunks
+      ..clear()
+      ..addAll(recovered);
+
+    for (final document in _documents) {
+      _chunks.addAll(makeChunks(document));
+    }
+
+    await saveBrain();
+  }
+
+  // IMPORT DOCUMENTS
+
+  static Future<bool> importFile({
+    required String subject,
+    required String classLevel,
+    required String curriculum,
+  }) async {
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['pdf', 'docx', 'txt'],
+        withData: true,
+      );
+
+      if (result == null || result.files.isEmpty) return false;
+
+      final picked = result.files.first;
+      lastPickedName = picked.name;
+
+      final bytes = picked.bytes ??
+          (picked.path != null
+              ? await File(picked.path!).readAsBytes()
+              : null);
+
+      if (bytes == null || bytes.isEmpty) return false;
+
+      final name = picked.name.toLowerCase();
+      String extracted;
+
+      if (name.endsWith('.pdf')) {
+        extracted = extractPdfText(bytes);
+      } else if (name.endsWith('.docx')) {
+        extracted = extractDocxText(bytes);
+      } else if (name.endsWith('.txt')) {
+        extracted = utf8.decode(bytes, allowMalformed: true);
+      } else {
+        return false;
+      }
+
+      if (extracted.trim().length < 30) return false;
+
+      final duplicate = _documents.any(
+        (document) =>
+            document.name == picked.name && document.text == extracted,
+      );
+
+      if (duplicate) return false;
+
+      final document = BrainDocument(
+        id: DateTime.now().microsecondsSinceEpoch.toString(),
+        name: picked.name,
+        subject: subject,
+        classLevel: classLevel,
+        curriculum: curriculum,
+        text: extracted,
+        importedAt: DateTime.now(),
+      );
+
+      _documents.add(document);
+      _chunks.addAll(makeChunks(document));
+
+      await save();
+
+      return true;
+    } catch (error) {
+      debugPrint('Document import error: $error');
+      return false;
+    }
+  }
+
+  // IMPORT OLD BRAIN JSON
+
+  static Future<int> importBrainJson() async {
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['json'],
+        withData: true,
+      );
+
+      if (result == null || result.files.isEmpty) return 0;
+
+      final picked = result.files.first;
+
+      final bytes = picked.bytes ??
+          (picked.path != null
+              ? await File(picked.path!).readAsBytes()
+              : null);
+
+      if (bytes == null) return 0;
+
+      final decoded = jsonDecode(
+        utf8.decode(bytes, allowMalformed: true),
+      );
+
+      if (decoded is! List) return 0;
+
+      int added = 0;
+      final existing = _chunks.map((item) => item.text).toSet();
+
+      for (final item in decoded.whereType<Map>()) {
+        final chunk = BrainChunk.fromJson(
+          Map<String, dynamic>.from(item),
+        );
+
+        if (chunk.text.trim().length < 35) continue;
+        if (existing.contains(chunk.text)) continue;
+
+        _chunks.add(chunk);
+        existing.add(chunk.text);
+        added++;
+      }
+
+      await saveBrain();
+      return added;
+    } catch (error) {
+      debugPrint('Brain import error: $error');
+      return 0;
+    }
+  }
+
+  // DELETE DOCUMENT
+
+  static Future<void> deleteDocument(String id) async {
+    final matching = _documents.where((item) => item.id == id).toList();
+
+    _documents.removeWhere((item) => item.id == id);
+
+    if (matching.isNotEmpty) {
+      final name = matching.first.name;
+      _chunks.removeWhere((chunk) => chunk.docName == name);
+    }
+
+    await save();
+  }
+
+  // SEARCH ENGINE
+
+  static const Set<String> stopWords = {
+    'what', 'when', 'where', 'which', 'who', 'why', 'how',
+    'define', 'explain', 'describe', 'discuss', 'outline',
+    'state', 'give', 'mention', 'identify', 'examine',
+    'assess', 'evaluate', 'the', 'and', 'for', 'with',
+    'from', 'that', 'this', 'are', 'was', 'were', 'is',
+    'of', 'in', 'to', 'a', 'an', 'on', 'by', 'it', 'its',
+    'between', 'importance', 'causes', 'effects', 'ways',
+    'measures', 'control', 'controlling', 'account',
+    'contribution', 'positive', 'negative', 'following',
+    'above', 'below', 'briefly',
+  };
+
+  static List<String> keywords(String question) {
+    return question
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9\s]'), ' ')
+        .split(RegExp(r'\s+'))
+        .where(
+          (word) => word.length >= 3 && !stopWords.contains(word),
+        )
+        .toSet()
+        .toList();
+  }
+
+  static List<SearchPassage> search(
+    String question, {
+    String subject = 'All',
+    String classLevel = 'All',
+    String curriculum = 'All',
+    int limit = 8,
+  }) {
+    final words = keywords(question);
+
+    if (words.isEmpty) return [];
+
+    final query = question.toLowerCase().trim();
+    final candidates = <SearchPassage>[];
+
+    for (final chunk in _chunks) {
+      if (subject != 'All' && chunk.subject != subject) continue;
+      if (classLevel != 'All' && chunk.classLevel != classLevel) continue;
+      if (curriculum != 'All' && chunk.curriculum != curriculum) continue;
+
+      final lower = chunk.text.toLowerCase();
+      int score = 0;
+
+      for (final word in words) {
+        final matches = RegExp(
+          '\\b${RegExp.escape(word)}\\b',
+        ).allMatches(lower).length;
+
+        if (matches > 0) {
+          score += 4 + (matches > 3 ? 3 : matches);
+        }
+      }
+
+      if (lower.contains(query)) score += 10;
+
+      if (score > 0) {
+        candidates.add(
+          SearchPassage(
+            documentName: chunk.docName,
+            subject: chunk.subject,
+            classLevel: chunk.classLevel,
+            text: chunk.text,
+            score: score,
+          ),
+        );
+      }
+    }
+
+    // Search paragraphs when no chunk results are available.
+    if (candidates.isEmpty) {
+      for (final document in _documents) {
+        if (subject != 'All' && document.subject != subject) continue;
+        if (classLevel != 'All' &&
+            document.classLevel != classLevel) {
+          continue;
+        }
+        if (curriculum != 'All' &&
+            document.curriculum != curriculum) {
+          continue;
+        }
+
+        final paragraphs = document.text
+            .split(RegExp(r'\n+|(?<=[.!?])\s+'))
+            .map((item) => item.trim())
+            .where((item) => item.length >= 25);
+
+        for (final paragraph in paragraphs) {
+          final lower = paragraph.toLowerCase();
+          int score = 0;
+
+          for (final word in words) {
+            if (RegExp(
+              '\\b${RegExp.escape(word)}\\b',
+            ).hasMatch(lower)) {
+              score += 4;
+            }
+          }
+
+          if (score > 0) {
+            candidates.add(
+              SearchPassage(
+                documentName: document.name,
+                subject: document.subject,
+                classLevel: document.classLevel,
+                text: paragraph,
+                score: score,
+              ),
+            );
+          }
+        }
+      }
+    }
+
+    candidates.sort((a, b) => b.score.compareTo(a.score));
+
+    final seen = <String>{};
+    final unique = <SearchPassage>[];
+
+    for (final item in candidates) {
+      final key = item.text.toLowerCase().trim();
+
+      if (seen.add(key)) unique.add(item);
+      if (unique.length >= limit) break;
+    }
+
+    return unique;
+  }
+
+  // SOURCE-BASED OFFLINE ANSWER
+
+  static String buildDirectAnswer(
+    String question,
+    List<SearchPassage> results,
+  ) {
+    if (results.isEmpty) {
+      return '''
+MTRDF AI 19.0
+OFFLINE SOURCE-BASED RESEARCH
+
+Question: $question
+
+No sufficiently relevant information was found in the selected library.
+
+Recommended action:
+1. Check your spelling and wording.
+2. Check your subject, class and curriculum filters.
+3. Upload the textbook or notes containing this topic.
+
+The system has not invented an answer.
+
+Library: $documentCount documents
+Brain: $chunkCount passages
+''';
+    }
+
+    final words = keywords(question);
+    final sentenceSet = <String>{};
+    final relevantSentences = <String>[];

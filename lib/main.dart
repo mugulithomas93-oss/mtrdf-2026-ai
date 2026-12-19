@@ -31,30 +31,6 @@ Future<void> main() async {
 // DOCUMENT EXTRACTION
 // ============================================================
 
-String extractPdfText(List<int> bytes) {
-  PdfDocument? document;
-
-  try {
-    document = PdfDocument(inputBytes: bytes);
-    return PdfTextExtractor(document).extractText().trim();
-  } catch (error) {
-    debugPrint('PDF extraction error: $error');
-    return '';
-  } finally {
-    document?.dispose();
-  }
-}
-
-String decodeXml(String value) {
-  return value
-      .replaceAll('&amp;', '&')
-      .replaceAll('&lt;', '<')
-      .replaceAll('&gt;', '>')
-      .replaceAll('&quot;', '"')
-      .replaceAll('&apos;', "'")
-      .replaceAll('&#39;', "'");
-}
-
 String extractDocxText(List<int> bytes) {
   try {
     final archive = ZipDecoder().decodeBytes(bytes);
@@ -77,14 +53,6 @@ String extractDocxText(List<int> bytes) {
           .replaceAll(RegExp(r'[ \t]+'), ' ')
           .replaceAll(RegExp(r'\n\s*\n+'), '\n\n')
           .trim();
-    }
-
-    return '';
-  } catch (error) {
-    debugPrint('DOCX extraction error: $error');
-    return '';
-  }
-}
     }
   } catch (error) {
     debugPrint('DOCX extraction error: $error');

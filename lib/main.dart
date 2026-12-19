@@ -1389,13 +1389,13 @@ class AIResearchScreen extends StatefulWidget {
 class _AIResearchScreenState extends State<AIResearchScreen> {
   final searchController = TextEditingController();
 
-  void openQuestion(String title, String prompt) {
+    void openQuestion(String title, String prompt) {
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => AskScreen(
+        builder: (context) => AskScreen(
           title: title,
-          initialQuestion: prompt,
+          hint: prompt,
         ),
       ),
     );

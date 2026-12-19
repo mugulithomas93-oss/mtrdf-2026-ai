@@ -1045,3 +1045,358 @@ class TeacherHome extends StatelessWidget {
             children: [
               CircleAvatar(
                 backgroundColor: color,
+                child: Icon(icon, color: Colors.white),
+              ),
+              const Spacer(),
+              Text(
+                title,
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 17,
+                ),
+              ),
+              const SizedBox(height: 5),
+              Text(
+                subtitle,
+                style: const TextStyle(
+                  color: Colors.black54,
+                  fontSize: 12,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Jambo, Teacher'),
+        actions: [
+          IconButton(
+            onPressed: () {
+              showAboutDialog(
+                context: context,
+                applicationName: 'MTRDF - 2026 AI',
+                applicationVersion: appVersion,
+                children: const [
+                  Text('Academic research and teaching assistant.'),
+                  Text('Hybrid online AI and offline document retrieval.'),
+                ],
+              );
+            },
+            icon: const Icon(Icons.info_outline),
+          ),
+        ],
+      ),
+      body: Padding(
+        padding: const EdgeInsets.all(12),
+        child: GridView.count(
+          crossAxisCount: 2,
+          childAspectRatio: 1.05,
+          crossAxisSpacing: 12,
+          mainAxisSpacing: 12,
+          children: [
+            homeCard(
+              context,
+              Icons.upload_file,
+              Colors.blue,
+              'Smart Upload',
+              'Import PDF, DOCX and TXT',
+              const UploadScreen(),
+            ),
+            homeCard(
+              context,
+              Icons.folder_open,
+              Colors.green,
+              'My Organized Library',
+              '${BrainSearch.documentCount} saved documents',
+              const LibraryScreen(),
+            ),
+            homeCard(
+              context,
+              Icons.bookmark,
+              Colors.orange,
+              'Saved Resources',
+              'Browse your study library',
+              const LibraryScreen(),
+            ),
+            homeCard(
+              context,
+              Icons.auto_awesome,
+              Colors.purple,
+              'AI Studio',
+              'Revision notes and study questions',
+              const AIResearchScreen(title: 'AI Studio'),
+            ),
+            homeCard(
+              context,
+              Icons.search,
+              Colors.red,
+              'AI Research',
+              'Online AI and offline library research',
+              const AIResearchScreen(title: 'AI Research Studio'),
+            ),
+            homeCard(
+              context,
+              Icons.school,
+              Colors.teal,
+              'Mwalimu Guide',
+              'Teaching support and guidance',
+              const GuideScreen(),
+            ),
+            homeCard(
+              context,
+              Icons.assessment,
+              Colors.indigo,
+              'Performance Tracker',
+              'Assessment planning',
+              const PerformanceScreen(),
+            ),
+            homeCard(
+              context,
+              Icons.cloud_sync,
+              Colors.deepPurple,
+              'AI Connection',
+              'Configure and test online AI',
+              const BackendSettingsScreen(),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ============================================================
+// SMART UPLOAD
+// ============================================================
+
+class UploadScreen extends StatefulWidget {
+  const UploadScreen({super.key});
+
+  @override
+  State<UploadScreen> createState() => _UploadScreenState();
+}
+
+class _UploadScreenState extends State<UploadScreen> {
+  String classLevel = 'S3';
+  String subject = 'Geography';
+  String curriculum = 'UNEB';
+
+  String status =
+      'Select a document to add it to your offline library and research brain.';
+
+  bool importing = false;
+
+  Future<void> importDocument() async {
+    setState(() {
+      importing = true;
+      status = 'Selecting and extracting your document...';
+    });
+
+    final success = await BrainSearch.importFile(
+      subject: subject,
+      classLevel: classLevel,
+      curriculum: curriculum,
+    );
+
+    if (!mounted) return;
+
+    setState(() {
+      importing = false;
+      status = success
+          ? '''
+Successfully imported: ${BrainSearch.lastPickedName}
+
+Document saved successfully.
+Library: ${BrainSearch.documentCount} documents.
+Brain: ${BrainSearch.chunkCount} passages.
+'''
+          : 'No document was imported. Check the format, readability or duplicate status.';
+    });
+  }
+
+  Future<void> importBrain() async {
+    setState(() {
+      importing = true;
+      status = 'Recovering old brain.json passages...';
+    });
+
+    final added = await BrainSearch.importBrainJson();
+
+    if (!mounted) return;
+
+    setState(() {
+      importing = false;
+      status = '''
+Recovery completed.
+
+New passages recovered: $added
+Existing documents preserved: ${BrainSearch.documentCount}
+Total brain passages: ${BrainSearch.chunkCount}
+''';
+    });
+  }
+
+  Widget dropdown(
+    String label,
+    String value,
+    List<String> values,
+    ValueChanged<String?> onChanged,
+  ) {
+    return DropdownButtonFormField<String>(
+      value: value,
+      decoration: InputDecoration(
+        labelText: label,
+        border: const OutlineInputBorder(),
+      ),
+      items: values
+          .map(
+            (item) => DropdownMenuItem(
+              value: item,
+              child: Text(item),
+            ),
+          )
+          .toList(),
+      onChanged: importing ? null : onChanged,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Smart Upload Center')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Organize this document',
+                    style: TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  dropdown(
+                    'Class level',
+                    classLevel,
+                    ['S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'General'],
+                    (value) => setState(() => classLevel = value!),
+                  ),
+                  const SizedBox(height: 14),
+                  dropdown(
+                    'Subject',
+                    subject,
+                    [
+                      'Geography',
+                      'History',
+                      'CRE',
+                      'IRE',
+                      'Biology',
+                      'Chemistry',
+                      'Physics',
+                      'English',
+                      'Mathematics',
+                      'General',
+                    ],
+                    (value) => setState(() => subject = value!),
+                  ),
+                  const SizedBox(height: 14),
+                  dropdown(
+                    'Curriculum / examination',
+                    curriculum,
+                    ['CBC', 'UNEB', 'UACE', 'General'],
+                    (value) => setState(() => curriculum = value!),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 15),
+          SizedBox(
+            height: 58,
+            child: FilledButton.icon(
+              onPressed: importing ? null : importDocument,
+              icon: const Icon(Icons.file_open),
+              label: Text(
+                importing ? 'IMPORTING...' : 'SELECT PDF / DOCX / TXT',
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            onPressed: importing ? null : importBrain,
+            icon: const Icon(Icons.psychology),
+            label: const Text('IMPORT OLD brain.json'),
+          ),
+          const SizedBox(height: 15),
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: Colors.blue.shade50,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Text(status),
+          ),
+          const SizedBox(height: 15),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.folder, color: brandBlue),
+              title: const Text('My Organized Library'),
+              subtitle: Text(
+                '${BrainSearch.documentCount} documents • '
+                '${BrainSearch.totalCharacters} characters • '
+                '${BrainSearch.chunkCount} passages',
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => const LibraryScreen(),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ============================================================
+// AI STUDIO AND RESEARCH TASKS
+// ============================================================
+
+class AIResearchScreen extends StatefulWidget {
+  final String title;
+
+  const AIResearchScreen({super.key, required this.title});
+
+  @override
+  State<AIResearchScreen> createState() => _AIResearchScreenState();
+}
+
+class _AIResearchScreenState extends State<AIResearchScreen> {
+  final searchController = TextEditingController();
+
+  void openQuestion(String title, String prompt) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => AskScreen(
+          title: title,
+          initialQuestion: prompt,
+        ),
+      ),
+    );
+  }

@@ -696,3 +696,352 @@ Brain: $chunkCount passages
     final words = keywords(question);
     final sentenceSet = <String>{};
     final relevantSentences = <String>[];
+    for (final passage in results) {
+      final sentences = passage.text.split(
+        RegExp(r'(?<=[.!?])\s+|\n+'),
+      );
+
+      for (final sentence in sentences) {
+        final clean = sentence.trim().replaceAll(
+          RegExp(r'\s+'),
+          ' ',
+        );
+
+        if (clean.length < 25 || clean.length > 450) continue;
+
+        final lower = clean.toLowerCase();
+
+        final matchingWords = words.where(
+          (word) => RegExp(
+            '\\b${RegExp.escape(word)}\\b',
+          ).hasMatch(lower),
+        ).length;
+
+        if (matchingWords == 0) continue;
+
+        if (sentenceSet.add(lower)) {
+          relevantSentences.add(clean);
+        }
+      }
+    }
+
+    if (relevantSentences.isEmpty) {
+      return 'Relevant passages were found, but no complete sentence could be extracted. Please inspect the source document.';
+    }
+
+    final isDefinition = question.toLowerCase().contains('define');
+    final output = StringBuffer();
+
+    output.writeln('MTRDF AI 19.0');
+    output.writeln('OFFLINE SOURCE-BASED RESEARCH');
+    output.writeln();
+    output.writeln('Question: $question');
+    output.writeln();
+
+    if (isDefinition) {
+      final definition = relevantSentences.firstWhere(
+        (sentence) => RegExp(
+          r'\b(is defined as|refers to|is the process|is a process|means)\b',
+          caseSensitive: false,
+        ).hasMatch(sentence),
+        orElse: () => '',
+      );
+
+      output.writeln('CK - CONTENT KNOWLEDGE');
+
+      if (definition.isNotEmpty) {
+        output.writeln(definition);
+      } else {
+        output.writeln(
+          'The retrieved source does not provide a clearly worded definition. The following statements contain related information:',
+        );
+      }
+
+      output.writeln();
+      output.writeln('CU - CONCEPTUAL UNDERSTANDING');
+
+      for (final sentence in relevantSentences) {
+        if (sentence == definition) continue;
+        output.writeln('• $sentence');
+      }
+
+      output.writeln();
+      output.writeln('AP - APPLICATION');
+      output.writeln(
+        'Use a relevant example from the textbook or a verified local case. Check the source before attributing a specific example to it.',
+      );
+    } else {
+      output.writeln('RELEVANT INFORMATION RETRIEVED');
+
+      for (int i = 0; i < relevantSentences.length; i++) {
+        output.writeln();
+        output.writeln('${i + 1}. ${relevantSentences[i]}');
+      }
+
+      output.writeln();
+      output.writeln('MTRDF ANSWER ORGANIZATION GUIDE');
+      output.writeln();
+      output.writeln('CK - Content Knowledge:');
+      output.writeln('Identify the correct concept.');
+      output.writeln();
+      output.writeln('CU - Conceptual Understanding:');
+      output.writeln(
+        'Explain how and why the concept occurs, using retrieved evidence.',
+      );
+      output.writeln();
+      output.writeln('AP - Application:');
+      output.writeln(
+        'Apply the explanation to an appropriate example, location or practical situation.',
+      );
+    }
+
+    output.writeln();
+    output.writeln('SOURCE REFERENCES');
+
+    final sourceNames = results.map((item) => item.documentName).toSet();
+
+    for (final name in sourceNames) {
+      output.writeln('• $name');
+    }
+
+    output.writeln();
+    output.writeln('Library: $documentCount documents');
+    output.writeln('Brain: $chunkCount passages');
+
+    return output.toString();
+  }
+}
+
+// ============================================================
+// MAIN APPLICATION
+// ============================================================
+
+class MTRDFApp extends StatelessWidget {
+  const MTRDFApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      title: 'MTRDF - 2026 AI',
+      theme: ThemeData(
+        useMaterial3: true,
+        colorScheme: ColorScheme.fromSeed(seedColor: brandBlue),
+        scaffoldBackgroundColor: pageColor,
+        appBarTheme: const AppBarTheme(
+          backgroundColor: brandBlue,
+          foregroundColor: Colors.white,
+          centerTitle: false,
+        ),
+        cardTheme: CardTheme(
+          color: const Color(0xFFF4F3FA),
+          elevation: 1,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+          ),
+        ),
+        inputDecorationTheme: const InputDecorationTheme(
+          filled: true,
+          fillColor: Colors.white,
+          border: OutlineInputBorder(),
+        ),
+      ),
+      home: const LoginScreen(),
+    );
+  }
+}
+
+// ============================================================
+// LOGIN
+// ============================================================
+
+class LoginScreen extends StatefulWidget {
+  const LoginScreen({super.key});
+
+  @override
+  State<LoginScreen> createState() => _LoginScreenState();
+}
+
+class _LoginScreenState extends State<LoginScreen> {
+  final email = TextEditingController();
+  final password = TextEditingController();
+
+  String error = '';
+
+  void login() {
+    final user = email.text.trim();
+    final pass = password.text;
+
+    if (user.isEmpty || pass.isEmpty) {
+      setState(() => error = 'Enter your username and password.');
+      return;
+    }
+
+    if (!user.contains('@') || !user.contains('.')) {
+      setState(() => error = 'Enter a valid email address.');
+      return;
+    }
+
+    if (pass.length < 4) {
+      setState(
+        () => error = 'Password must contain at least 4 characters.',
+      );
+      return;
+    }
+
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(builder: (_) => const TeacherHome()),
+    );
+  }
+
+  @override
+  void dispose() {
+    email.dispose();
+    password.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 480),
+              child: Column(
+                children: [
+                  const SizedBox(height: 35),
+                  const CircleAvatar(
+                    radius: 55,
+                    backgroundColor: brandBlue,
+                    child: Text(
+                      'MTRDF',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 23,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  const Text(
+                    'Research and Development Foundation',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 16, color: Colors.black54),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'MTRDF - 2026 AI',
+                    style: TextStyle(
+                      fontSize: 29,
+                      fontWeight: FontWeight.bold,
+                      color: brandBlue,
+                    ),
+                  ),
+                  const Text(
+                    'EDUCATIONAL RESEARCH ASSISTANT',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: Colors.orange,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Ugandan secondary school teachers - Geography - History - Other subjects',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.black54),
+                  ),
+                  const SizedBox(height: 30),
+                  TextField(
+                    controller: email,
+                    keyboardType: TextInputType.emailAddress,
+                    decoration: const InputDecoration(
+                      labelText: 'Email / Username',
+                      prefixIcon: Icon(Icons.person_outline),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  TextField(
+                    controller: password,
+                    obscureText: true,
+                    onSubmitted: (_) => login(),
+                    decoration: const InputDecoration(
+                      labelText: 'Password',
+                      prefixIcon: Icon(Icons.lock_outline),
+                    ),
+                  ),
+                  if (error.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.all(10),
+                      child: Text(
+                        error,
+                        style: const TextStyle(color: Colors.red),
+                      ),
+                    ),
+                  const SizedBox(height: 18),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 55,
+                    child: FilledButton(
+                      onPressed: login,
+                      child: const Text('CONTINUE'),
+                    ),
+                  ),
+                  const SizedBox(height: 15),
+                  const Text(
+                    'Demo access: any valid email and password of 4+ characters.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.black54),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Demo login only. Secure authentication is required before public release.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: Colors.deepOrange,
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ============================================================
+// HOME DASHBOARD
+// ============================================================
+
+class TeacherHome extends StatelessWidget {
+  const TeacherHome({super.key});
+
+  Widget homeCard(
+    BuildContext context,
+    IconData icon,
+    Color color,
+    String title,
+    String subtitle,
+    Widget page,
+  ) {
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => page),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(15),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              CircleAvatar(
+                backgroundColor: color,

@@ -1400,11 +1400,6 @@ class _AIResearchScreenState extends State<AIResearchScreen> {
       ),
     );
   }
-          hint: prompt,
-        ),
-      ),
-    );
-  }
 
   Widget task(
     IconData icon,

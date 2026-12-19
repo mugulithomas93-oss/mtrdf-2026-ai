@@ -1400,3 +1400,353 @@ class _AIResearchScreenState extends State<AIResearchScreen> {
       ),
     );
   }
+          hint: prompt,
+        ),
+      ),
+    );
+  }
+
+  Widget task(
+    IconData icon,
+    Color color,
+    String title,
+    String prompt,
+  ) {
+    return Card(
+      child: ListTile(
+        leading: CircleAvatar(
+          backgroundColor: color,
+          child: Icon(icon, color: Colors.white),
+        ),
+        title: Text(
+          title,
+          style: const TextStyle(fontWeight: FontWeight.bold),
+        ),
+        subtitle: Text(prompt),
+        trailing: const Icon(Icons.arrow_forward_ios, size: 16),
+        onTap: () => openQuestion(title, prompt),
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    searchController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final onlineReady = AiService.instance.isConfigured;
+
+    return Scaffold(
+      appBar: AppBar(title: Text(widget.title)),
+      body: ListView(
+        padding: const EdgeInsets.all(15),
+        children: [
+          TextField(
+            controller: searchController,
+            textInputAction: TextInputAction.search,
+            decoration: InputDecoration(
+              prefixIcon: const Icon(Icons.search),
+              hintText: 'Enter your research question...',
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(20),
+              ),
+            ),
+            onSubmitted: (value) {
+              if (value.trim().isNotEmpty) {
+                openQuestion('AI Research', value.trim());
+              }
+            },
+          ),
+          const SizedBox(height: 15),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(15),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'HYBRID RESEARCH STATUS',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 8),
+                  Text('Documents: ${BrainSearch.documentCount}'),
+                  Text('Brain passages: ${BrainSearch.chunkCount}'),
+                  Text(
+                    onlineReady
+                        ? 'Mode: Online AI + offline library'
+                        : 'Mode: Offline only — configure AI Connection',
+                  ),
+                  const SizedBox(height: 8),
+                  if (!onlineReady)
+                    const Text(
+                      'You can still search your offline documents. Configure the backend to enable online AI.',
+                      style: TextStyle(color: Colors.deepOrange),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          task(
+            Icons.description,
+            Colors.blue,
+            'Create Revision Notes',
+            'Create detailed revision notes on a topic',
+          ),
+          task(
+            Icons.book,
+            Colors.green,
+            'Create Lesson Plan',
+            'Create a structured lesson plan',
+          ),
+          task(
+            Icons.video_collection,
+            Colors.orange,
+            'Create Video Script',
+            'Create an educational teaching video script',
+          ),
+          task(
+            Icons.quiz,
+            Colors.red,
+            'Create UNEB Questions',
+            'Generate UNEB-style examination questions and answers',
+          ),
+          task(
+            Icons.assignment,
+            Colors.purple,
+            'Create a Test or Assessment',
+            'Prepare a classroom test with marking guide',
+          ),
+          task(
+            Icons.lightbulb_outline,
+            Colors.teal,
+            'Explain a Topic',
+            'Explain a difficult academic topic clearly',
+          ),
+          task(
+            Icons.compare_arrows,
+            Colors.indigo,
+            'Compare Concepts',
+            'Compare and contrast two concepts',
+          ),
+          task(
+            Icons.edit_note,
+            Colors.brown,
+            'Improve an Examination Answer',
+            'Assess and improve an examination response',
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ============================================================
+// HYBRID ASK SCREEN
+// ============================================================
+
+class AskScreen extends StatefulWidget {
+  final String title;
+  final String hint;
+
+  const AskScreen({
+    super.key,
+    required this.title,
+    required this.hint,
+  });
+
+  @override
+  State<AskScreen> createState() => _AskScreenState();
+}
+
+class _AskScreenState extends State<AskScreen> {
+  final controller = TextEditingController();
+  final instructionController = TextEditingController();
+
+  String answer = 'Enter a question and tap ASK MTRDF AI.';
+  String subject = 'All';
+  String classLevel = 'All';
+  String curriculum = 'All';
+  String responseMode = 'Not started';
+
+  bool loading = false;
+  bool useOnline = true;
+
+  final List<Map<String, String>> conversation = [];
+
+  Future<void> ask() async {
+    final question = controller.text.trim();
+
+    if (question.isEmpty || loading) return;
+
+    final userMessage = <String, String>{
+      'role': 'user',
+      'content': question,
+    };
+
+    setState(() {
+      loading = true;
+      answer = 'MTRDF AI is analysing your question...';
+      responseMode = 'Processing';
+    });
+
+    try {
+      // 1. SEARCH THE OFFLINE LIBRARY FIRST.
+
+      final results = BrainSearch.search(
+        question,
+        subject: subject,
+        classLevel: classLevel,
+        curriculum: curriculum,
+        limit: 8,
+      );
+
+      final offlineAnswer = BrainSearch.buildDirectAnswer(
+        question,
+        results,
+      );
+
+      final sourceEvidence = results.map((item) {
+        return '''
+Document: ${item.documentName}
+Subject: ${item.subject}
+Class: ${item.classLevel}
+Relevance score: ${item.score}
+Passage: ${item.text}
+''';
+      }).join('\n');
+
+      // 2. BUILD THE ONLINE AI CONTEXT.
+
+      final instructions = instructionController.text.trim();
+
+      final contextText = '''
+USER'S SELECTED RESEARCH SETTINGS
+
+Subject: $subject
+Class level: $classLevel
+Curriculum: $curriculum
+
+Requested answer style or additional instructions:
+${instructions.isEmpty ? "Follow the user's question and requested format." : instructions}
+
+TASK:
+${widget.title}
+
+RETRIEVED OFFLINE LIBRARY PASSAGES:
+${sourceEvidence.isEmpty ? "No matching passages were found in the offline library. Answer the user's question using general knowledge where appropriate, and do not pretend that a library source was found." : sourceEvidence}
+
+ANSWERING GUIDANCE:
+Use CK (Content Knowledge), CU (Conceptual Understanding), and AP (Application) where appropriate.
+For Ugandan secondary school examination tasks, use clear, well-developed, relevant points.
+Distinguish information from the supplied passages from general knowledge.
+Do not invent citations or claim that an unsupported example came from a supplied document.
+''';
+
+      // 3. TRY ONLINE AI THROUGH THE NODE.JS BACKEND.
+
+      if (useOnline && AiService.instance.isConfigured) {
+        try {
+          final messages = <Map<String, String>>[
+            ...conversation.map(
+              (item) => Map<String, String>.from(item),
+            ),
+            userMessage,
+          ];
+
+          final onlineAnswer = await AiService.instance.ask(
+            messages: messages,
+            contextText: contextText,
+          );
+
+          if (!mounted) return;
+
+          setState(() {
+            conversation.add(userMessage);
+            conversation.add({
+              'role': 'assistant',
+              'content': onlineAnswer,
+            });
+
+            while (conversation.length > 20) {
+              conversation.removeAt(0);
+            }
+
+            answer = onlineAnswer;
+            responseMode = 'OpenAI Online AI';
+            loading = false;
+          });
+
+          return;
+        } catch (error) {
+          debugPrint('Online AI request failed: $error');
+        }
+      }
+
+      // 4. FALL BACK TO THE OFFLINE RESEARCH ENGINE.
+
+      final reason = !useOnline
+          ? 'Online AI was switched off.'
+          : !AiService.instance.isConfigured
+              ? 'The online AI backend has not been configured.'
+              : 'The online AI service could not be reached.';
+
+      final fallback = '''
+MTRDF AI 19.0
+OFFLINE RESEARCH MODE
+
+$reason
+
+$offlineAnswer
+
+Note: This response was generated from your local document library. It is not an OpenAI-generated answer.
+''';
+
+      if (!mounted) return;
+
+      setState(() {
+        conversation.add(userMessage);
+        conversation.add({
+          'role': 'assistant',
+          'content': fallback,
+        });
+
+        while (conversation.length > 20) {
+          conversation.removeAt(0);
+        }
+
+        answer = fallback;
+        responseMode = 'Offline Research';
+        loading = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+
+      setState(() {
+        answer = 'MTRDF AI encountered an error: $error';
+        responseMode = 'Error';
+        loading = false;
+      });
+    }
+  }
+
+  void clear() {
+    controller.clear();
+    instructionController.clear();
+
+    setState(() {
+      conversation.clear();
+      answer = 'Enter a question and tap ASK MTRDF AI.';
+      responseMode = 'Not started';
+    });
+  }
+
+  Future<void> copyAnswer() async {
+    await Clipboard.setData(ClipboardData(text: answer));
+
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
